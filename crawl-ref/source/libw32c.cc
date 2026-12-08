@@ -768,6 +768,15 @@ static int vk_translate(WORD VirtCode, WCHAR c, DWORD cKeys)
     if (VirtCode == VK_DELETE && !ctrlDown)         // assume keypad '.'
         return CK_DELETE;
 
+    // 功能键：ReadConsoleInputW 给的是正的 VK_F1..VK_F24，而 crawl 内部
+    // 用的是 cio.h 里那串负数 CK_F1..CK_F15（Windows 下 CK_F15 = -382，
+    // 往下递减到 CK_F1 = -368）。不转换的话会落进下面的 "VirtCode | 256"
+    // 兜底，得到 +373 这种既是正数又不等于任何 CK_ 常量的码：命令表和宏
+    // 都匹配不上，玩家按 F6 只会看到 "Unknown command."。console 版因此
+    // 一直没法用功能键宏，而 tiles 版（SDL 直接给 CK_F6）没这个问题。
+    if (VirtCode >= VK_F1 && VirtCode <= VK_F15)
+        return CK_F1 - (VirtCode - VK_F1);
+
     // see if we're a vkey
     int mkey;
     for (mkey = 0; mkey<VKEY_MAPPINGS; mkey++)
