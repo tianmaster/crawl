@@ -20,8 +20,8 @@ elf_m ELF
 elf_f
 deep_elf_f DEEP_ELF
 deep_elf_m
-dwarf_f DWARF
-dwarf_m
+mon/humanoids/deep_dwarf DWARF
+mon/humanoids/deep_dwarf
 frog_m BARACHI
 frog_f
 frog2_f

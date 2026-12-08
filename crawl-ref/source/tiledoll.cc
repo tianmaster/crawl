@@ -1112,8 +1112,10 @@ void pack_doll_buf(SubmergedTileBuffer& buf, const dolls_data &doll,
              || p == TILEP_PART_HAND2 && you.equipment.get_first_slot_item(SLOT_OFFHAND))
             && dind < draw_info_count - 1)
         {
-            ofs_x = dinfo[draw_info_count - dind - 1].ofs_x;
-            ofs_y = dinfo[draw_info_count - dind - 1].ofs_y;
+            // mcache_monster::info() stores equipment after the base tile in
+            // the same back-to-front order used by tilep_fill_order_and_flags.
+            ofs_x = dinfo[dind + 1].ofs_x;
+            ofs_y = dinfo[dind + 1].ofs_y;
             ++dind;
         }
 
