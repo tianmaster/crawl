@@ -64,6 +64,7 @@
  #include "windowmanager.h"
 #endif
 #include "ui.h"
+#include "ui-narrow.h"
 #ifdef __ANDROID__
  #include "syscalls.h"
 #endif
@@ -448,7 +449,25 @@ static const vector<game_modes_menu_item> entries =
         "View the high score list." },
 };
 
-static void _construct_game_modes_menu(shared_ptr<OuterMenu>& container)
+static void _limit_menu_descriptions(Switcher& descriptions)
+{
+    // Descriptions sit under the menu and get two lines at most; anything
+    // longer is cut. Six lines of description would eat the whole menu on a
+    // phone.
+    for (size_t i = 0; i < descriptions.num_children(); ++i)
+    {
+        auto text = dynamic_pointer_cast<Text>(descriptions[i]);
+        if (text)
+            ui::narrow::fit_lines(*text, 2);
+    }
+}
+
+// The prompt column ("Enter your name:/", "Choices:/", ...) takes a fraction of
+// the width; the rest goes to the menu itself.
+static constexpr int STARTUP_PROMPT_WIDTH_DIVISOR = 6;
+
+static void _construct_game_modes_menu(shared_ptr<OuterMenu>& container,
+                                       vector<shared_ptr<Widget>> *item_widgets = nullptr)
 {
     for (size_t i = 0; i < entries.size(); ++i)
     {
@@ -457,6 +476,7 @@ static void _construct_game_modes_menu(shared_ptr<OuterMenu>& container)
             continue;
 
         auto label = make_shared<Text>();
+        shared_ptr<Widget> item_widget;
 
 #ifdef USE_TILE_LOCAL
         auto hbox = make_shared<Box>(Box::HORZ);
@@ -466,17 +486,21 @@ static void _construct_game_modes_menu(shared_ptr<OuterMenu>& container)
         tile->set_margin_for_sdl(0, 6, 0, 0);
         hbox->add_child(std::move(tile));
         hbox->add_child(label);
+        item_widget = hbox;
+#else
+        item_widget = label;
 #endif
 
         label->set_text(formatted_string(entry.label, WHITE));
+        ui::narrow::fit_one_line(*label);
 
         auto btn = make_shared<MenuButton>();
 #ifdef USE_TILE_LOCAL
-        hbox->set_margin_for_sdl(2, 10, 2, 2);
-        btn->set_child(std::move(hbox));
-#else
-        btn->set_child(std::move(label));
+        item_widget->set_margin_for_sdl(2, 10, 2, 2);
 #endif
+        btn->set_child(item_widget);
+        if (item_widgets)
+            item_widgets->push_back(item_widget);
         btn->id = entry.id;
         btn->description = entry.description;
         btn->highlight_colour = LIGHTGREY;
@@ -484,9 +508,12 @@ static void _construct_game_modes_menu(shared_ptr<OuterMenu>& container)
     }
 }
 
-static shared_ptr<MenuButton> _make_newgame_button(int num_chars)
+static shared_ptr<MenuButton> _make_newgame_button(
+    int num_chars, vector<shared_ptr<Widget>> *item_widgets = nullptr)
 {
     auto label = make_shared<Text>(formatted_string("New Game", WHITE));
+    ui::narrow::fit_one_line(*label);
+    shared_ptr<Widget> item_widget;
 
 #ifdef USE_TILE_LOCAL
     auto hbox = make_shared<Box>(Box::HORZ);
@@ -494,14 +521,15 @@ static shared_ptr<MenuButton> _make_newgame_button(int num_chars)
     hbox->add_child(label);
     label->set_margin_for_sdl(0,0,0,TILE_Y+6);
     hbox->min_size().height = TILE_Y;
+    item_widget = hbox;
+#else
+    item_widget = label;
 #endif
 
     auto btn = make_shared<MenuButton>();
-#ifdef USE_TILE_LOCAL
-    btn->set_child(std::move(hbox));
-#else
-    btn->set_child(std::move(label));
-#endif
+    btn->set_child(item_widget);
+    if (item_widgets)
+        item_widgets->push_back(item_widget);
     btn->get_child()->set_margin_for_sdl(2, 10, 2, 2);
     btn->id = NUM_GAME_TYPE + num_chars;
     btn->highlight_colour = LIGHTGREY;
@@ -509,12 +537,14 @@ static shared_ptr<MenuButton> _make_newgame_button(int num_chars)
 }
 
 static void _construct_save_games_menu(shared_ptr<OuterMenu>& container,
-                                       const vector<player_save_info>& chars)
+                                       const vector<player_save_info>& chars,
+                                       vector<shared_ptr<Widget>> *item_widgets = nullptr)
 {
     for (unsigned int i = 0; i < chars.size(); ++i)
     {
         auto hbox = make_shared<Box>(Box::HORZ);
         hbox->set_cross_alignment(Widget::Align::CENTER);
+        shared_ptr<Widget> item_widget;
 
 #ifdef USE_TILE_LOCAL
         auto tile = make_shared<ui::PlayerDoll>(chars.at(i).doll);
@@ -526,12 +556,7 @@ static void _construct_save_games_menu(shared_ptr<OuterMenu>& container,
         auto text = chars.at(i).short_desc();
         bool wiz = strip_suffix(text, " (WIZ)");
         auto label = make_shared<Text>(formatted_string(text, fg));
-        label->set_ellipsize(true);
-#ifdef USE_TILE_LOCAL
-        label->max_size().height = tiles.get_crt_font()->char_height();
-#else
-        label->max_size().height = 1;
-#endif
+        ui::narrow::fit_lines(*label, 2);
         hbox->add_child(label);
 
         if (wiz)
@@ -543,10 +568,13 @@ static void _construct_save_games_menu(shared_ptr<OuterMenu>& container,
 
         auto btn = make_shared<MenuButton>();
 #ifdef USE_TILE_LOCAL
-        btn->set_child(std::move(hbox));
-#else
-        btn->set_child(std::move(label));
+        item_widget = hbox;
+    #else
+        item_widget = label;
 #endif
+        btn->set_child(item_widget);
+        if (item_widgets)
+            item_widgets->push_back(item_widget);
         btn->get_child()->set_margin_for_sdl(2, 10, 2, 2);
         btn->id = NUM_GAME_TYPE + i;
         btn->highlight_colour = LIGHTGREY;
@@ -555,7 +583,7 @@ static void _construct_save_games_menu(shared_ptr<OuterMenu>& container,
 
     if (!chars.empty())
     {
-        auto btn = _make_newgame_button(chars.size());
+        auto btn = _make_newgame_button(chars.size(), item_widgets);
         container->add_button(std::move(btn), 0, (int)chars.size());
     }
 }
@@ -587,6 +615,7 @@ public:
         chars = find_all_saved_characters();
         num_saves = chars.size();
         input_string = crawl_state.default_startup_name;
+        max_size().width = ui::narrow::popup_width(0);
 
         m_root = make_shared<Box>(Box::VERT);
         add_internal_child(m_root);
@@ -598,33 +627,39 @@ public:
 
         m_root->add_child(std::move(about));
 
-        auto grid = make_shared<Grid>();
-        grid->set_margin_for_crt(0, 0, 1, 0);
+        menu_grid = make_shared<Grid>();
+        menu_grid->set_margin_for_crt(0, 0, 1, 0);
 
         auto name_prompt = make_shared<Text>("Enter your name:");
+        ui::narrow::fit_lines(*name_prompt, 2);
         name_prompt->set_margin_for_crt(0, 1, 1, 0);
         name_prompt->set_margin_for_sdl(0, 0, 10, 0);
+        prompt_labels.push_back(name_prompt);
 
         // If the game filled in a complete name, the user will
         // usually want to enter a new name instead of adding
         // to the current one.
         input_text = make_shared<Text>(formatted_string(input_string, WHITE));
+        ui::narrow::fit_lines(*input_text, 2);
         input_text->set_margin_for_crt(0, 0, 1, 0);
         input_text->set_margin_for_sdl(0, 0, 10, 10);
+        menu_value_widgets.push_back(input_text);
 
-        grid->add_child(std::move(name_prompt), 0, 0);
-        grid->add_child(input_text, 1, 0);
+        menu_grid->add_child(name_prompt, 0, 0);
+        menu_grid->add_child(input_text, 1, 0);
 
         descriptions = make_shared<Switcher>();
 
         auto mode_prompt = make_shared<Text>("Choices:");
+        ui::narrow::fit_lines(*mode_prompt, 2);
         mode_prompt->set_margin_for_crt(0, 1, 1, 0);
         mode_prompt->set_margin_for_sdl(0, 0, 10, 0);
+        prompt_labels.push_back(mode_prompt);
         game_modes_menu = make_shared<OuterMenu>(true, 1, entries.size());
         game_modes_menu->set_margin_for_sdl(0, 0, 10, 10);
         game_modes_menu->set_margin_for_crt(0, 0, 1, 0);
         game_modes_menu->descriptions = descriptions;
-        _construct_game_modes_menu(game_modes_menu);
+        _construct_game_modes_menu(game_modes_menu, &menu_value_widgets);
 
 #ifdef USE_TILE_LOCAL
         game_modes_menu->min_size().height = TILE_Y*3;
@@ -632,15 +667,17 @@ public:
         game_modes_menu->min_size().height = 2;
 #endif
 
-        grid->add_child(std::move(mode_prompt), 0, 1);
-        grid->add_child(game_modes_menu, 1, 1);
+        menu_grid->add_child(mode_prompt, 0, 1);
+        menu_grid->add_child(game_modes_menu, 1, 1);
 
         save_games_menu = make_shared<OuterMenu>(num_saves > 1, 1, num_saves + 1);
         if (num_saves > 0)
         {
             auto save_prompt = make_shared<Text>("Saved games:");
+            ui::narrow::fit_lines(*save_prompt, 2);
             save_prompt->set_margin_for_crt(0, 1, 1, 0);
             save_prompt->set_margin_for_sdl(0, 0, 10, 0);
+            prompt_labels.push_back(save_prompt);
             save_games_menu->set_margin_for_sdl(0, 0, 10, 10);
 #ifdef USE_TILE_LOCAL
             save_prompt->min_size().height = TILE_Y + 2;
@@ -650,16 +687,19 @@ public:
 #endif
             save_games_menu->descriptions = descriptions;
 
-            _construct_save_games_menu(save_games_menu, chars);
-            grid->add_child(std::move(save_prompt), 0, 2);
-            grid->add_child(save_games_menu, 1, 2);
+            _construct_save_games_menu(save_games_menu, chars,
+                                       &menu_value_widgets);
+            menu_grid->add_child(save_prompt, 0, 2);
+            menu_grid->add_child(save_games_menu, 1, 2);
 
             game_modes_menu->linked_menus[2] = save_games_menu;
             save_games_menu->linked_menus[0] = game_modes_menu;
 
-            grid->row_flex_grow(1) = 1000;
-            grid->row_flex_grow(2) = 1;
+            menu_grid->row_flex_grow(1) = 1000;
+            menu_grid->row_flex_grow(2) = 1;
         }
+
+        _limit_menu_descriptions(*descriptions);
 
         m_root->on_activate_event([this](const ActivateEvent& event) {
             const auto button = static_pointer_cast<const MenuButton>(event.target());
@@ -682,10 +722,10 @@ public:
             });
         }
 
-        grid->column_flex_grow(0) = 1;
-        grid->column_flex_grow(1) = 10;
+        menu_grid->column_flex_grow(0) = 1;
+        menu_grid->column_flex_grow(1) = 10;
 
-        m_root->add_child(std::move(grid));
+        m_root->add_child(menu_grid);
 
         string instructions_text;
         // TODO: these can overflow on console 80x24 and won't line-wrap, is
@@ -710,8 +750,10 @@ public:
         if (recent_error_messages())
             instructions_text += " (<red>Errors during initialization!</red>)";
 
-        m_root->add_child(make_shared<Text>(
-                        formatted_string::parse_string(instructions_text)));
+        auto instructions = make_shared<Text>(
+            formatted_string::parse_string(instructions_text));
+        ui::narrow::fit_lines(*instructions, 2);
+        m_root->add_child(instructions);
 
         descriptions->set_margin_for_crt(1, 0, 0, 0);
         descriptions->set_margin_for_sdl(10, 0, 0, 0);
@@ -775,19 +817,38 @@ private:
 
     void on_show();
     void menu_item_activated(int id);
+    bool _menu_buttons_need_more_width(int menu_width) const;
+    void _set_prompt_labels_visible(bool visible);
+    void _update_width_limits();
 
     shared_ptr<Box> m_root;
+    shared_ptr<Grid> menu_grid;
     shared_ptr<Text> input_text;
     shared_ptr<Switcher> descriptions;
     shared_ptr<OuterMenu> game_modes_menu;
     shared_ptr<OuterMenu> save_games_menu;
+    vector<shared_ptr<Widget>> menu_value_widgets;
+    vector<shared_ptr<Text>> prompt_labels;
     // not a `game_type` because it is used for save #s as well
     int selected_game_type;
+    int prompt_width_limit = -1;
+    int menu_width_limit = -1;
+    bool prompt_labels_visible = true;
 };
 
 SizeReq UIStartupMenu::_get_preferred_size(Direction dim, int prosp_width)
 {
-    return m_root->get_preferred_size(dim, prosp_width);
+    SizeReq sr = m_root->get_preferred_size(dim, prosp_width);
+
+    if (dim == HORZ)
+    {
+        // Let Popup clamp the startup UI to the available screen width.
+        // The Grid can still shrink its tracks during allocation.
+        sr.min = 0;
+        sr.nat = min(sr.nat, ui::narrow::popup_width(0));
+    }
+
+    return sr;
 }
 
 void UIStartupMenu::_render()
@@ -795,8 +856,94 @@ void UIStartupMenu::_render()
     m_root->render();
 }
 
+bool UIStartupMenu::_menu_buttons_need_more_width(int menu_width) const
+{
+    const auto needs_more_width = [menu_width](const shared_ptr<Widget>& widget)
+    {
+        return widget && widget->get_preferred_size(HORZ, -1).nat > menu_width;
+    };
+
+    return needs_more_width(game_modes_menu)
+           || needs_more_width(save_games_menu);
+}
+
+void UIStartupMenu::_set_prompt_labels_visible(bool visible)
+{
+    if (prompt_labels_visible == visible)
+        return;
+
+    prompt_labels_visible = visible;
+    prompt_width_limit = -1;
+    for (const auto& prompt : prompt_labels)
+        if (prompt)
+            prompt->set_visible(visible);
+}
+
+void UIStartupMenu::_update_width_limits()
+{
+    if (!menu_grid)
+        return;
+
+    const auto grid_margin = menu_grid->get_margin();
+    const int available_width =
+        max(1, m_region.width - grid_margin.left - grid_margin.right);
+    int prompt_width = max(1, available_width / STARTUP_PROMPT_WIDTH_DIVISOR);
+
+    if (_menu_buttons_need_more_width(max(1, available_width - prompt_width)))
+    {
+        _set_prompt_labels_visible(false);
+        prompt_width = 0;
+    }
+    else
+        _set_prompt_labels_visible(true);
+
+    const int menu_width = max(1, available_width - prompt_width);
+
+    if (prompt_width != prompt_width_limit)
+    {
+        prompt_width_limit = prompt_width;
+        for (const auto& prompt : prompt_labels)
+        {
+            if (!prompt)
+                continue;
+
+            const auto prompt_margin = prompt->get_margin();
+            prompt->max_size().width =
+                max(1, prompt_width - prompt_margin.left - prompt_margin.right);
+        }
+    }
+
+    if (menu_width == menu_width_limit)
+        return;
+
+    menu_width_limit = menu_width;
+    const auto limit_widget_width = [menu_width](const shared_ptr<Widget>& widget)
+    {
+        if (!widget)
+            return;
+
+        const auto widget_margin = widget->get_margin();
+        widget->max_size().width =
+            max(1, menu_width - widget_margin.left - widget_margin.right);
+    };
+
+    limit_widget_width(input_text);
+    limit_widget_width(game_modes_menu);
+    limit_widget_width(save_games_menu);
+    for (const auto& widget : menu_value_widgets)
+        limit_widget_width(widget);
+
+    if (descriptions)
+    {
+        const auto desc_margin = descriptions->get_margin();
+        descriptions->max_size().width =
+            max(1, available_width - desc_margin.left - desc_margin.right);
+    }
+}
+
 void UIStartupMenu::_allocate_region()
 {
+    _update_width_limits();
     m_root->allocate_region(m_region);
 
     if (!has_allocated)
@@ -1045,9 +1192,9 @@ bool startup_step()
         choice.name = SysEnv.crawl_name;
 
 #ifdef __ANDROID__
-    // Request the Android virtual keyboard. Waiting for the SDLActivity to be
-    // resized avoids some display bugs.
-    jni_keyboard_control(1);
+    // Request the Android virtual keyboard be hidden by default.
+    // Waiting for the SDLActivity to be resized avoids some display bugs.
+    jni_keyboard_control(0);
     sleep(1);
 #endif
 

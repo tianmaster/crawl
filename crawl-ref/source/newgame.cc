@@ -42,6 +42,7 @@
 #endif
 #include "version.h"
 #include "ui.h"
+#include "ui-narrow.h"
 #include "outer-menu.h"
 
 using namespace ui;
@@ -372,14 +373,18 @@ static bool _reroll_random(newgame_def& ng)
     title_hbox->add_child(std::move(tile));
 #endif
 #endif
-    title_hbox->add_child(make_shared<Text>(prompt));
+    auto title_text = make_shared<Text>(prompt);
+    ui::narrow::fit_lines(*title_text, 2);
+    title_hbox->add_child(title_text);
     title_hbox->set_cross_alignment(Widget::CENTER);
     title_hbox->set_margin_for_sdl(0, 0, 20, 0);
     title_hbox->set_margin_for_crt(0, 0, 1, 0);
 
     auto vbox = make_shared<Box>(Box::VERT);
     vbox->add_child(std::move(title_hbox));
-    vbox->add_child(make_shared<Text>("Do you want to play this combination? [Y/n/q]"));
+    auto question = make_shared<Text>("Do you want to play this combination? [Y/n/q]");
+    ui::narrow::fit_lines(*question, 2);
+    vbox->add_child(question);
     auto popup = make_shared<ui::Popup>(std::move(vbox));
 
     bool done = false;
@@ -530,10 +535,23 @@ static void _choose_char(newgame_def& ng, newgame_def& choice,
     }
 }
 
+static void _limit_menu_descriptions(Switcher& descriptions)
+{
+    // Two lines of description at most; see the same-named helper in
+    // startup.cc.
+    for (size_t i = 0; i < descriptions.num_children(); ++i)
+    {
+        auto text = dynamic_pointer_cast<Text>(descriptions[i]);
+        if (text)
+            ui::narrow::fit_lines(*text, 2);
+    }
+}
+
 static void _add_menu_sub_item(shared_ptr<OuterMenu>& menu, int x, int y, const string& text, const string& description, char letter, int id)
 {
     auto tmp = make_shared<Text>();
     tmp->set_text(formatted_string(text, BROWN));
+    ui::narrow::fit_one_line(*tmp);
     tmp->set_margin_for_sdl(4,8);
     tmp->set_margin_for_crt(0, 2, 0, 0);
 
@@ -595,22 +613,37 @@ static void _choose_name(newgame_def& ng, newgame_def& choice)
     title_hbox->add_child(std::move(tile));
 #endif
 #endif
-    title_hbox->add_child(make_shared<Text>(title));
+    auto title_text = make_shared<Text>(title);
+    ui::narrow::fit_lines(*title_text, 2);
+    title_hbox->add_child(title_text);
     title_hbox->set_cross_alignment(Widget::CENTER);
     title_hbox->set_margin_for_sdl(0, 0, 20, 0);
     title_hbox->set_margin_for_crt(0, 0, 1, 0);
 
     auto vbox = make_shared<Box>(Box::VERT);
+    vbox->set_cross_alignment(Widget::STRETCH);
+    vbox->max_size().width = ui::narrow::popup_width(0);
     vbox->add_child(std::move(title_hbox));
     auto prompt_ui = make_shared<Text>();
+    ui::narrow::fit_lines(*prompt_ui, 2);
     vbox->add_child(prompt_ui);
+    auto overwrite_ui = make_shared<Text>(formatted_string(
+        "You have an existing game under this name; really overwrite? [Y/n]",
+        LIGHTRED));
+    overwrite_ui->set_wrap_text(true);
+    overwrite_ui->set_visible(false);
+    vbox->add_child(overwrite_ui);
 
-    auto sub_items = make_shared<OuterMenu>(false, 3, 1);
+    // Use full-width rows on phones instead of squeezing three controls
+    // into columns narrower than their padding and hotkey labels.
+    const bool compact = ui::narrow::screen_columns() < 60;
+    auto sub_items = make_shared<OuterMenu>(false, compact ? 1 : 3,
+                                                   compact ? 3 : 1);
     vbox->add_child(sub_items);
 
     _add_menu_sub_item(sub_items, 0, 0,
             "Esc - Quit", "", CK_ESCAPE, CK_ESCAPE);
-    _add_menu_sub_item(sub_items, 1, 0,
+    _add_menu_sub_item(sub_items, compact ? 0 : 1, compact ? 1 : 0,
             "* - Random name", "", '*', '*');
 
     auto ok_switcher = make_shared<Switcher>();
@@ -618,6 +651,7 @@ static void _choose_name(newgame_def& ng, newgame_def& choice)
     {
         auto tmp = make_shared<Text>();
         tmp->set_text(formatted_string("Enter - Begin!", BROWN));
+        ui::narrow::fit_one_line(*tmp);
 
         auto btn = make_shared<MenuButton>();
         btn->on_activate_event([&](const ActivateEvent&) {
@@ -645,6 +679,7 @@ static void _choose_name(newgame_def& ng, newgame_def& choice)
 
         auto err = make_shared<Text>(
                 formatted_string("That's a silly name!", LIGHTRED));
+        ui::narrow::fit_lines(*err, 2);
         err->set_margin_for_sdl(0, 0, 0, 10);
         auto box = make_shared<Box>(Box::HORZ);
         box->set_cross_alignment(Widget::CENTER);
@@ -652,7 +687,7 @@ static void _choose_name(newgame_def& ng, newgame_def& choice)
 
         ok_switcher->add_child(btn);
         ok_switcher->add_child(box);
-        sub_items->add_button(btn, 2, 0);
+        sub_items->add_button(btn, compact ? 0 : 2, compact ? 2 : 0);
     }
 
     auto popup = make_shared<ui::Popup>(std::move(vbox));
@@ -707,9 +742,7 @@ static void _choose_name(newgame_def& ng, newgame_def& choice)
         prompt.cprintf("What is your name today? ");
         prompt.textcolour(LIGHTGREY);
         prompt.cprintf("%s\n", buf);
-        prompt.textcolour(LIGHTRED);
-        if (overwrite_prompt)
-            prompt.cprintf("You have an existing game under this name; really overwrite? [Y/n]");
+        overwrite_ui->set_visible(overwrite_prompt);
         prompt_ui->set_text(prompt);
 
         ui::pump_events();
@@ -1159,7 +1192,9 @@ public:
         welcome.textcolour(YELLOW);
         welcome.cprintf(" Please select your ");
         welcome.cprintf(m_choice_type == C_JOB ? "background." : "species.");
-        m_vbox->add_child(make_shared<Text>(welcome));
+        auto title = make_shared<Text>(welcome);
+        ui::narrow::fit_lines(*title, 2);
+        m_vbox->add_child(title);
 
         descriptions = make_shared<Switcher>();
 
@@ -1193,6 +1228,7 @@ public:
         m_sub_items->descriptions = descriptions;
         m_vbox->add_child(m_sub_items);
         _add_choice_menu_options(m_choice_type, m_ng, m_defaults);
+        _limit_menu_descriptions(*descriptions);
 
         m_main_items->linked_menus[2] = m_sub_items;
         m_sub_items->linked_menus[0] = m_main_items;
@@ -1294,12 +1330,12 @@ protected:
             fg = WHITE;
             hl = STARTUP_HIGHLIGHT_GOOD;
         }
-
         string text;
         text += letter;
         text += " - ";
         text += item_name;
         label->set_text(formatted_string(text, fg));
+        ui::narrow::fit_one_line(*label);
 
         string desc = unwrap_desc(getGameStartDescription(item_name));
         trim_string(desc);
@@ -1326,6 +1362,7 @@ protected:
     void _add_group_title(const char* name, coord_def position)
     {
         auto text = make_shared<Text>(formatted_string(name, LIGHTBLUE));
+        ui::narrow::fit_one_line(*text);
         text->set_margin_for_sdl(7, 0, 7, 32+2+6);
         m_main_items->add_label(std::move(text), position.x, position.y);
     }
@@ -1742,11 +1779,13 @@ static void _construct_weapon_menu(const newgame_def& ng,
             STARTUP_HIGHLIGHT_GOOD : STARTUP_HIGHLIGHT_BAD;
 
         label->set_text(formatted_string(text, fg));
+        ui::narrow::fit_one_line(*label);
 
         hbox->set_main_alignment(Widget::Align::STRETCH);
         string apt_text = make_stringf("(%+d apt)",
                 species_apt(choice.skill, ng.species));
         auto suffix = make_shared<Text>(formatted_string(apt_text, fg));
+        suffix->flex_grow = 0;
         hbox->add_child(suffix);
 
         auto btn = make_shared<MenuButton>();
@@ -1807,6 +1846,7 @@ static bool _prompt_weapon(const newgame_def& ng, newgame_def& ng_choice,
 #endif
 #endif
     auto title = make_shared<Text>(formatted_string(_welcome(ng), BROWN));
+    ui::narrow::fit_lines(*title, 2);
     title_hbox->add_child(title);
     title_hbox->set_cross_alignment(Widget::CENTER);
     title_hbox->set_margin_for_sdl(0, 0, 20, 0);
@@ -1816,6 +1856,7 @@ static bool _prompt_weapon(const newgame_def& ng, newgame_def& ng_choice,
     vbox->set_cross_alignment(Widget::Align::STRETCH);
     vbox->add_child(title_hbox);
     auto prompt = make_shared<Text>(formatted_string("You have a choice of weapons.", CYAN));
+    ui::narrow::fit_lines(*prompt, 2);
     vbox->add_child(prompt);
 
     auto main_items = make_shared<OuterMenu>(true, 1, weapons.size());
@@ -2191,7 +2232,9 @@ static void _prompt_gamemode_map(newgame_def& ng, newgame_def& ng_choice,
 
     auto vbox = make_shared<Box>(Box::VERT);
     vbox->set_cross_alignment(Widget::Align::STRETCH);
-    vbox->add_child(make_shared<Text>(welcome));
+    auto title = make_shared<Text>(welcome);
+    ui::narrow::fit_lines(*title, 2);
+    vbox->add_child(title);
 
     auto main_items = make_shared<OuterMenu>(true, 1, maps.size());
     main_items->menu_id = "map-main";
