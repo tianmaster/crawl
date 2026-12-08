@@ -4,7 +4,7 @@ plugins {
 
 android {
 
-    def releaseKeystoreFile = rootProject.file(project.findProperty('CRAWL_KEYSTORE'))
+    def releaseKeystoreFile = rootProject.file(project.findProperty('CRAWL_KEYSTORE') ?: '../../crawlkey.jks')
     def signRelease = releaseKeystoreFile.isFile() &&
         ['CRAWL_STORE_PASSWORD', 'CRAWL_KEY_ALIAS', 'CRAWL_KEY_PASSWORD'].every {
             project.hasProperty(it)
