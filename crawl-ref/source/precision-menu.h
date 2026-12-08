@@ -133,6 +133,13 @@ public:
 protected:
     void _wrap_text();
 
+    /// Pixels reserved on the left of the item for something other than text
+    /// (e.g. a tile icon). Text is wrapped against what's left.
+    virtual int _text_inset() const { return 0; }
+
+    /// Does the text contain "<colour>" markup (which occupies no columns)?
+    virtual bool _uses_tags() const { return false; }
+
     string m_text;
     string m_render_text;
 
@@ -191,6 +198,9 @@ class FormattedTextItem : public TextItem
 {
 public:
     virtual void render() override;
+
+protected:
+    bool _uses_tags() const override { return true; }
 };
 
 /**
@@ -207,9 +217,11 @@ public:
     virtual void render() override;
 
     virtual void add_tile(tile_def tile);
-    void clear_tile() { m_tiles.clear(); };
+    void clear_tile() { m_tiles.clear(); _wrap_text(); };
 
 protected:
+    int _text_inset() const override;
+
     vector<tile_def> m_tiles;
     FixedVector<TileBuffer, TEX_MAX> m_tile_buf;
 };

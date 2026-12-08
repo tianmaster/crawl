@@ -139,12 +139,25 @@ public:
 
     void clear_flag(int flag);
     void init(int flag, int region_height);
+    void init(int flag, const coord_def &region_size);
     void clear() override;
     bool is_set(int flag) const;
     void set_flag(int flag);
     void toggle_flag(int flag);
 
-    void add_item(TextItem* item, const int size, coord_def &coord);
+    // Width, in character cells, of the individual columns of a skill row.
+    // These are picked by init() from the space that is actually available,
+    // and are 0 for columns that don't fit on this screen.
+    int name_size() const { return m_name_size; }
+    int level_size() const { return m_level_size; }
+    int progress_size() const { return m_progress_size; }
+    int apt_size() const { return m_apt_size; }
+    /// Cells reserved in front of the skill name for the hotkey and the
+    /// training sign; shrinks as the layout gets narrower.
+    int prefix_cells() const { return m_prefix_cells; }
+
+    void add_item(TextItem* item, const int size, coord_def &coord,
+                  bool allow_wrap = true);
     void cancel_help();
     bool exit();
     void reset();
@@ -177,6 +190,16 @@ private:
     int line_height;
 #endif
 
+    // Layout picked by calc_layout().
+    int m_cols;
+    int m_name_size;
+    int m_level_size;
+    int m_progress_size;
+    int m_apt_size;
+    int m_prefix_cells;
+    int m_col_split;
+    bool m_compact_buttons;
+
     SkillMenuEntry  m_skills[SK_ARR_LN][SK_ARR_COL];
 
     NoSelectTextItem*  m_title;
@@ -190,10 +213,13 @@ private:
     skill_state m_skill_backup;
 
     SkillMenuEntry* find_entry(skill_type sk);
+    void calc_layout(int cols, bool icons);
     void init_flags();
-    void init_button_row();
+    void init_button_row(int switch_rows);
     void init_title();
-    void init_switches();
+    void build_switches();
+    void place_switches();
+    int  switch_rows() const;
     void refresh_display();
     void refresh_button_row();
     void refresh_names();

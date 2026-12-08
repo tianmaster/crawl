@@ -12,6 +12,7 @@
 
 #include "libutil.h"
 #include "stringutil.h"
+#include "unicode.h"
 
 /**
  * Performs regular rectangular AABB intersection between the given AABB
@@ -675,36 +676,109 @@ const string& TextItem::get_text() const
  * changes size and could fit more text.
  * Override if you use font with different sizes than CRTRegion font.
  */
+/**
+ * Take the leading part of @p s that fits in @p max_cols display columns,
+ * cutting mid-word. Tag markup ("<yellow>") costs no columns and is copied
+ * through whole, so a cut never lands inside a tag.
+ *
+ * This is the opposite trade to linebreak_string(), which breaks at the last
+ * space. On a narrow column that wastes most of the width: " f + Fighting"
+ * wrapped to 9 cells breaks at the space after "+", so the name itself never
+ * appears. Cutting mid-word at least shows the beginning of the name.
+ */
+static string _cut_to_columns(const string &s, int max_cols, bool tags)
+{
+    if (max_cols <= 0)
+        return string();
+
+    const char *start = s.c_str();
+    const char *cp = start;
+    int width = 0;
+    char32_t c;
+
+    while (int clen = utf8towc(&c, cp))
+    {
+        if (tags && c == '<' && cp[1] == '<')
+        {
+            if (width == max_cols)
+                break;
+            ++width;
+            cp += 2;
+            continue;
+        }
+        if (tags && c == '<' && cp[1] != '<')
+        {
+            const char *tag_end = strchr(cp, '>');
+            if (!tag_end)
+                break;
+            cp = tag_end + 1;
+            continue;
+        }
+
+        const int cw = max(0, wcwidth(c));
+        if (c == '\n')
+            break;
+        if (width + cw > max_cols)
+            break;
+
+        width += cw;
+        cp += clen;
+    }
+
+    return s.substr(0, cp - start);
+}
+
 void TextItem::_wrap_text()
 {
     m_render_text = m_text; // preserve original copy intact
     int max_cols;
     int max_lines;
-    max_cols = (m_max_coord.x - m_min_coord.x);
+    max_cols = (m_max_coord.x - m_min_coord.x) - _text_inset();
     max_lines = (m_max_coord.y - m_min_coord.y);
 #ifdef USE_TILE_LOCAL
     // Tiles saves coordinates in pixels
     max_cols = max_cols / m_unit_width_pixels;
     max_lines = max_lines / m_unit_height_pixels;
 #endif
-    if (max_cols == 0 || max_lines == 0)
+    if (max_cols <= 0 || max_lines <= 0)
     {
         // escape and set render text to nothing
         m_render_text = "";
         return;
     }
 
-    int num_linebreaks = linebreak_string(m_render_text, max_cols);
-    if (num_linebreaks > max_lines)
+    if (max_lines == 1)
     {
-        size_t pos = 0;
-        // find the max_line'th occurrence of '\n'
-        for (int i = 0; i < max_lines; ++i)
-            pos = m_render_text.find('\n', pos);
-
-        // Chop of all the nonfitting text
-        m_render_text = m_render_text.substr(pos);
+        // Use the entire slot for text; do not reserve an overflow marker.
+        m_render_text = _cut_to_columns(m_text, max_cols, _uses_tags());
+        return;
     }
+
+    const int num_linebreaks = linebreak_string(m_render_text, max_cols);
+    if (num_linebreaks < max_lines)
+        return; // everything fits
+
+    // Cut the text down to the lines we can show. The old code kept the
+    // *tail* of the text (substr(pos) with pos pointing at a newline) and
+    // searched for the same newline every iteration, so anything that had to
+    // be truncated was rendered as garbage. Keep the head instead without
+    // using space for an overflow marker.
+    size_t pos = 0;
+    for (int i = 0; i < max_lines; ++i)
+    {
+        pos = m_render_text.find('\n', pos);
+        if (pos == string::npos)
+            return;
+        ++pos;
+    }
+    if (pos >= m_render_text.size())
+        return;
+
+    string kept = m_render_text.substr(0, pos);
+    if (!kept.empty() && kept.back() == '\n')
+        kept.pop_back();
+
+    m_render_text = kept;
     // m_render_text now holds the fitting part of the text, ready for render!
 }
 
@@ -919,7 +993,13 @@ TextTileItem::~TextTileItem()
 void TextTileItem::add_tile(tile_def tile)
 {
     m_tiles.push_back(tile);
+    _wrap_text();
     m_dirty = true;
+}
+
+int TextTileItem::_text_inset() const
+{
+    return m_tiles.empty() ? 0 : m_unit_height_pixels + 6;
 }
 
 void TextTileItem::set_bounds(const coord_def &min_coord, const coord_def &max_coord)
@@ -931,6 +1011,12 @@ void TextTileItem::set_bounds(const coord_def &min_coord, const coord_def &max_c
     m_max_coord.x = (max_coord.x - 1) * m_unit_width_pixels + 4;
     m_min_coord.y = (min_coord.y - 1) * m_unit_height_pixels;
     m_max_coord.y = (max_coord.y - 1) * m_unit_height_pixels + 4;
+
+    // Unlike TextItem::set_bounds(), this used to leave m_render_text stale, so
+    // the text stayed wrapped for the *old* width until something else (a
+    // set_text() or add_tile()) happened to re-wrap it.
+    _wrap_text();
+    m_dirty = true;
 }
 
 void TextTileItem::render()
@@ -952,9 +1038,12 @@ void TextTileItem::render()
                                          (float)m_unit_height_pixels / TILE_Y);
         }
         // center the text
-        // TODO wrap / chop the text
+        // NB: this used to draw m_text directly, which ignored the item's
+        // bounds entirely: on narrow screens (or with large fonts) long labels
+        // such as skill names ran straight over the neighbouring column.
+        // m_render_text is m_text wrapped and cut to fit the bounds.
         const int tile_offset = m_tiles.empty() ? 0 : (m_unit_height_pixels + 6);
-        m_font_buf.add(m_text, term_colours[m_fg_colour],
+        m_font_buf.add(m_render_text, term_colours[m_fg_colour],
                        m_min_coord.x + 2 + tile_offset,
                        m_min_coord.y + 2 + get_vertical_offset());
 

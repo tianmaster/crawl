@@ -33,6 +33,7 @@
  #include "tilereg-crt.h"
 #endif
 #include "ui.h"
+#include "ui-narrow.h"
 #include "unwind.h"
 
 using namespace ui;
@@ -69,10 +70,25 @@ bool SkillTextTileItem::handle_mouse(const wm_mouse_event& me)
 }
 #endif
 
-#define NAME_SIZE 20
-#define LEVEL_SIZE 5
-#define PROGRESS_SIZE 6
-#define APTITUDE_SIZE 5
+// One skill row looks like:
+//
+//     " a + Fighting     14.2  45% +3"
+//      ^^^^ ^^^^^^^^^^^^ ^^^^ ^^^^ ^^^
+//      |    |            |    |    +-- aptitude column
+//      |    |            |    +------- view column (training %, target, ...)
+//      |    |            +------------ level column
+//      |    +------------------------- name column
+//      +------------------------------ hotkey and training sign
+//
+// All of these are in character cells. MenuFreeform puts one empty cell
+// between items, so an item needs `cells + 1` of horizontal space.
+static const int SK_PREFIX_CELLS = 4;   // " a +"
+static const int SK_LEVEL_CELLS  = 4;   // "27.0"
+static const int SK_PROGRESS_CELLS = 6; // "> 27.0"
+static const int SK_APT_CELLS    = 3;   // "+4 "
+static const int SK_MAX_COLS     = 80;  // never get wider than the old layout
+static const int SK_MIN_COLS     = 30;  // two columns of the most compact tier
+
 SkillMenuEntry::SkillMenuEntry(coord_def coord)
 {
 #ifdef USE_TILE_LOCAL
@@ -98,11 +114,20 @@ SkillMenuEntry::SkillMenuEntry(coord_def coord)
     }
 #endif
 
-    skm.add_item(m_name, NAME_SIZE + (is_set(SKMF_SKILL_ICONS) ? 4 : 0), coord);
+    skm.add_item(m_name, skm.name_size(), coord, false);
     m_name->set_highlight_colour(RED);
-    skm.add_item(m_level, LEVEL_SIZE, coord);
-    skm.add_item(m_progress, PROGRESS_SIZE, coord);
-    skm.add_item(m_aptitude, APTITUDE_SIZE, coord);
+    skm.add_item(m_level, skm.level_size(), coord, false);
+    skm.add_item(m_progress, skm.progress_size(), coord, false);
+    skm.add_item(m_aptitude, skm.apt_size(), coord, false);
+
+    // Columns that don't fit on this screen are hidden entirely rather than
+    // being drawn off the edge of the menu.
+    if (!skm.level_size())
+        m_level->set_visible(false);
+    if (!skm.progress_size())
+        m_progress->set_visible(false);
+    if (!skm.apt_size())
+        m_aptitude->set_visible(false);
 }
 
 // Public methods
@@ -231,8 +256,10 @@ void SkillMenuEntry::set_name(bool keep_hotkey)
         m_name->allow_highlight(false);
     }
 
-    m_name->set_text(make_stringf("%s %-15s", get_prefix().c_str(),
-                                skill_name(m_sk)));
+    // No padding: the name item is clipped to its own width, and padding in a
+    // narrow layout would only push the text out of view.
+    m_name->set_text(make_stringf("%s %s", get_prefix().c_str(),
+                                  skill_name(m_sk)));
     m_name->set_fg_colour(get_colour());
 #ifdef USE_TILE_LOCAL
     if (is_set(SKMF_SKILL_ICONS))
@@ -315,7 +342,14 @@ string SkillMenuEntry::get_prefix()
                                    (you.train[m_sk] == TRAINING_FOCUSED) ? '*' :
                                           you.train[m_sk] ? '+'
                                                           : '-';
-    return make_stringf(" %c %c", letter, sign);
+    // Keep the prefix in line with the room the layout gave it: on a narrow
+    // column " a + " would eat most of the cells the name needs.
+    switch (skm.prefix_cells())
+    {
+    case 5:  return make_stringf(" %c %c", letter, sign);
+    case 3:  return make_stringf("%c%c", letter, sign);
+    default: return make_stringf("%c", sign);
+    }
 }
 
 void SkillMenuEntry::set_aptitude()
@@ -373,7 +407,7 @@ void SkillMenuEntry::set_new_level()
         if (you.training[m_sk])
             m_progress->set_text(make_stringf("> %4.1f", new_level / 10.0));
         else
-            m_progress->set_text(string(PROGRESS_SIZE, ' '));
+            m_progress->set_text(string(skm.progress_size(), ' '));
         return;
     }
 
@@ -446,7 +480,7 @@ void SkillMenuEntry::set_targets()
 void SkillMenuEntry::set_title()
 {
     m_name->allow_highlight(false);
-    m_name->set_text("     Skill");
+    m_name->set_text(skm.name_size() >= 15 ? "     Skill" : "Skill");
     m_level->set_text("Level");
 
     m_name->set_fg_colour(BLUE);
@@ -456,12 +490,13 @@ void SkillMenuEntry::set_title()
     if (is_set(SKMF_APTITUDE))
         m_aptitude->set_text("<blue>Apt </blue>");
 
+    // These are shortened where the column is too narrow for the full word.
     switch (skm.get_state(SKM_VIEW))
     {
     case SKM_VIEW_TRAINING:  m_progress->set_text("Train"); break;
     case SKM_VIEW_TARGETS:   m_progress->set_text("Target"); break;
     case SKM_VIEW_PROGRESS:  m_progress->set_text("Progr"); break;
-    case SKM_VIEW_POINTS:    m_progress->set_text("Points");break;
+    case SKM_VIEW_POINTS:    m_progress->set_text("Points"); break;
     case SKM_VIEW_COST:      m_progress->set_text("Cost");  break;
     case SKM_VIEW_NEW_LEVEL: m_progress->set_text("> New"); break;
     default: die("Invalid view state.");
@@ -770,9 +805,20 @@ void SkillMenuSwitch::update()
     set_text(text);
 }
 
-#define TILES_COL 6
-SkillMenu::SkillMenu() : PrecisionMenu(), m_min_coord(), m_max_coord(),
-                         m_help_button(nullptr)
+SkillMenu::SkillMenu() : PrecisionMenu(), m_ff(nullptr), m_highlighter(nullptr),
+                         m_flags(0), m_min_coord(), m_max_coord(), m_pos(),
+#ifdef USE_TILE_LOCAL
+                         line_height(1),
+#endif
+                         m_cols(SK_MAX_COLS),
+                         m_name_size(5 + 15), m_level_size(SK_LEVEL_CELLS + 1),
+                         m_progress_size(SK_PROGRESS_CELLS),
+                         m_apt_size(SK_APT_CELLS + 1),
+                         m_prefix_cells(5),
+                         m_col_split(38), m_compact_buttons(false),
+                         m_title(nullptr), m_help(nullptr),
+                         m_help_button(nullptr), m_middle_button(nullptr),
+                         m_clear_targets_button(nullptr)
 {
 }
 
@@ -819,23 +865,184 @@ void SkillMenu::finish_experience(bool experience_change)
     }
 }
 
+namespace
+{
+
+// One way of fitting a skill row into a given number of columns. Rows are
+// listed from richest to poorest; init() takes the first one that fits.
+struct skill_col_tier
+{
+    int name;       // cells for the skill name
+    bool level;     // show the level column at all?
+    bool progress;  // show the view column (training %, target, cost, ...)?
+    bool apt;       // show the species aptitude?
+};
+
+// We drop the columns in order of how easily the player can live without them:
+// aptitude is repeated in the skill description, the view column can be
+// cycled through on a wider screen, and the name is the last thing to go.
+//
+// Everything from `{ 4, true, ... }` downwards only fits two columns on a
+// phone with a large font, where there is no room left for the level column.
+// Losing the numbers still beats losing half the skills.
+static const skill_col_tier SK_COL_TIERS[] =
+{
+    { 15, true,  true,  true  },
+    { 15, true,  true,  false },
+    { 15, true,  false, false },
+    { 12, true,  false, false },
+    { 10, true,  false, false },
+    {  8, true,  false, false },
+    {  6, true,  false, false },
+    {  4, true,  false, false },
+    { 14, false, false, false },
+    { 12, false, false, false },
+    { 10, false, false, false },
+    {  8, false, false, false },
+    {  6, false, false, false },
+    {  4, false, false, false },
+    {  2, false, false, false },
+};
+
+/**
+ * Cells the hotkey/training-sign prefix needs for a name column of
+ * @p name_cells. The prefix shrinks before the name does: on a narrow column
+ * four cells of " a + " would leave almost nothing for the name itself.
+ */
+int _prefix_cells(int name_cells)
+{
+    if (name_cells >= 14)
+        return 5;   // " a + " + separator
+    if (name_cells >= 8)
+        return 3;   // "a+" + separator
+    return 2;       // training sign only + separator
+}
+
+// Width of one entry (both columns of it, i.e. name..aptitude) in cells.
+int _tier_width(const skill_col_tier &tier, bool icons)
+{
+    int width = _prefix_cells(tier.name) + tier.name + (icons ? 4 : 0);
+    int shown = 1;
+    if (tier.level)
+    {
+        width += SK_LEVEL_CELLS + 1;
+        ++shown;
+    }
+    if (tier.progress)
+    {
+        width += SK_PROGRESS_CELLS + 1;
+        ++shown;
+    }
+    if (tier.apt)
+    {
+        width += SK_APT_CELLS + 1;
+        ++shown;
+    }
+    return width + (shown - 1);
+}
+
+const skill_col_tier *_pick_tier(int cols, bool icons)
+{
+    for (const auto &tier : SK_COL_TIERS)
+        if (2 * _tier_width(tier, icons) <= cols)
+            return &tier;
+
+    return &SK_COL_TIERS[ARRAYSZ(SK_COL_TIERS) - 1];
+}
+
+// Skill icons cost four cells per column; only use them when the name still
+// gets a usable amount of room afterwards.
+bool _icons_fit(int cols)
+{
+#ifdef USE_TILE_LOCAL
+    if (!Options.tile_menu_icons)
+        return false;
+
+    const skill_col_tier &tier = *_pick_tier(cols, true);
+    return tier.name >= 8 && 2 * _tier_width(tier, true) <= cols;
+#else
+    return false;
+#endif
+}
+
+// Width in cells that the whole menu uses on a screen of `screen_cols` cells.
+int _menu_width_cells(int screen_cols)
+{
+    const int cols = min(SK_MAX_COLS, max(1, screen_cols));
+    const bool icons = _icons_fit(cols);
+    return 2 * _tier_width(*_pick_tier(cols, icons), icons);
+}
+
+// How many cells the three legend buttons need, in total.
+int _button_row_width(bool compact)
+{
+    const int help_w = compact ? 8 : 23;
+    const int mid_w = compact ? 11 : 24;
+    const int clear_w = compact ? 10 : 25;
+    return help_w + mid_w + clear_w + 2; // one cell between the buttons
+}
+
+} // namespace
+
+/**
+ * Lay the menu out for the space that is actually available.
+ *
+ * @param flag          SKMF_* flags for this menu.
+ * @param region_height Height of the region, for the pre-layout call that
+ *                      happens before a region has been assigned.
+ */
 void SkillMenu::init(int flag, int region_height)
+{
+#ifdef USE_TILE_LOCAL
+    FontWrapper *font = tiles.get_crt_font();
+    const int char_h = font ? (int)font->char_height() : 1;
+    const int width = tiles.get_window_size().x > 0 ? tiles.get_window_size().x
+                                                    : SK_MAX_COLS;
+    init(flag, coord_def(width, max(1, region_height) * char_h));
+#else
+    init(flag, coord_def(get_number_of_cols(), region_height));
+#endif
+}
+
+void SkillMenu::init(int flag, const coord_def &region_size)
 {
     m_flags = flag;
     init_flags();
 
     init_experience();
 
+    // How much room do we have? The menu is a grid of fixed-width columns, so
+    // everything below is expressed in character cells.
 #ifdef USE_TILE_LOCAL
-    const int char_height = tiles.get_crt_font()->char_height();
-    if (Options.tile_menu_icons)
-    {
-        line_height = min((region_height - char_height * 6) / SK_ARR_LN,
-                          Options.tile_cell_pixels);
+    FontWrapper *font = tiles.get_crt_font();
+    const int char_w = font->char_width();
+    const int char_h = font->char_height();
+    const int cols = max(1, region_size.x / char_w);
+    const int rows = max(1, region_size.y / char_h);
+#else
+    const int cols = max(1, region_size.x);
+    const int rows = max(1, region_size.y);
+#endif
+
+    m_cols = min(SK_MAX_COLS, cols);
+
+    const bool icons = _icons_fit(m_cols);
+    if (icons)
         set_flag(SKMF_SKILL_ICONS);
+    else
+        clear_flag(SKMF_SKILL_ICONS);
+
+    calc_layout(m_cols, icons);
+
+#ifdef USE_TILE_LOCAL
+    if (icons)
+    {
+        line_height = min((region_size.y - char_h * 6) / SK_ARR_LN,
+                          Options.tile_cell_pixels);
+        line_height = max(line_height, char_h);
     }
     else
-        line_height = char_height;
+        line_height = char_h;
 #endif
 
     m_min_coord.x = 1;
@@ -843,17 +1050,14 @@ void SkillMenu::init(int flag, int region_height)
     m_pos = m_min_coord;
     m_ff = new MenuFreeform();
 
-    m_max_coord.x = MIN_COLS + 1;
+    m_max_coord.x = m_cols + 1;
 
 #ifdef USE_TILE_LOCAL
-    m_max_coord.y = region_height / char_height;
+    m_max_coord.y = rows;
     if (is_set(SKMF_SKILL_ICONS))
-    {
         m_ff->set_height(line_height);
-        m_max_coord.x += 2 * TILES_COL;
-    }
 #else
-    m_max_coord.y = region_height + 1;
+    m_max_coord.y = rows + 1;
 #endif
 
     m_ff->init(m_min_coord, m_max_coord, "freeform");
@@ -864,15 +1068,11 @@ void SkillMenu::init(int flag, int region_height)
         init_title();
 
     m_pos.x++;
-    const int col_split = MIN_COLS / 2
-                          + (is_set(SKMF_SKILL_ICONS) ? TILES_COL : 0);
     for (int col = 0; col < SK_ARR_COL; ++col)
         for (int ln = 0; ln < SK_ARR_LN; ++ln)
-        {
             m_skills[ln][col] = SkillMenuEntry(coord_def(m_pos.x
-                                                         + col_split * col,
+                                                         + m_col_split * col,
                                                          m_pos.y + ln));
-        }
 
     m_pos.y += SK_ARR_LN;
 #ifdef USE_TILE_LOCAL
@@ -882,9 +1082,11 @@ void SkillMenu::init(int flag, int region_height)
         ++m_pos.y;
 #endif
 
-    init_button_row();
-    --m_pos.x;
-    init_switches();
+    // The switches are built first so that we know how many rows they need;
+    // the help text then gets whatever is left over.
+    build_switches();
+    init_button_row(switch_rows());
+    place_switches();
 
     if (m_pos.y < m_max_coord.y - 1)
         shift_bottom_down();
@@ -905,6 +1107,44 @@ void SkillMenu::init(int flag, int region_height)
     m_highlighter->set_visible(true);
     refresh_button_row();
     do_skill_enabled_check();
+}
+
+/**
+ * Pick the columns for this menu, given the width we have available.
+ */
+void SkillMenu::calc_layout(int cols, bool icons)
+{
+    const skill_col_tier &tier = *_pick_tier(cols, icons);
+
+    if (2 * _tier_width(tier, icons) > cols)
+    {
+        // Not enough room even for the most compact layout. Keep going (the
+        // menu is still usable through the last column) but say so once: this
+        // means the font is too large for the screen, not that the player did
+        // anything wrong.
+        static bool warned = false;
+        if (!warned)
+        {
+            dprf("[UI-WARN] skill menu needs %d columns, screen has %d",
+                 _tier_width(tier, icons) * 2, cols);
+            warned = true;
+        }
+    }
+
+    m_prefix_cells  = _prefix_cells(tier.name);
+    m_name_size     = m_prefix_cells + tier.name + (icons ? 4 : 0);
+    m_level_size    = tier.level    ? SK_LEVEL_CELLS + 1 : 0;
+    m_progress_size = tier.progress ? SK_PROGRESS_CELLS : 0;
+    m_apt_size      = tier.apt      ? SK_APT_CELLS + 1 : 0;
+
+    // Width of a single entry, and therefore the offset of column two.
+    m_col_split = m_name_size + m_level_size + m_progress_size + m_apt_size
+                  + (tier.level ? 1 : 0) + (tier.progress ? 1 : 0)
+                  + (tier.apt ? 1 : 0);
+
+    // Below this width the button legends have to be shortened too, or the
+    // three of them won't fit on one line.
+    m_compact_buttons = cols < 64;
 }
 
 static string _format_skill_target(int target)
@@ -1022,9 +1262,15 @@ void SkillMenu::toggle_flag(int flag)
     m_flags ^= flag;
 }
 
-void SkillMenu::add_item(TextItem* item, const int size, coord_def &coord)
+void SkillMenu::add_item(TextItem* item, const int size, coord_def &coord,
+                         bool allow_wrap)
 {
-    if (coord.x + size > m_max_coord.x)
+    // Column items are placed at an absolute x: wrapping one of them would
+    // drop that column's cell onto the next row and the whole table comes
+    // apart (a narrow screen used to draw the "Skill"/"Level" header twice,
+    // one row apart, for exactly this reason). Only the button and switch rows
+    // flow onto new lines.
+    if (allow_wrap && coord.x + size > m_max_coord.x)
     {
         coord.x = 1;
         ++coord.y;
@@ -1152,6 +1398,10 @@ skill_menu_state SkillMenu::get_state(skill_menu_switch sw)
 
 void SkillMenu::set_target_mode()
 {
+    // Nothing to set a target in if the view column didn't fit on screen.
+    if (m_progress_size <= 0)
+        return;
+
     if (get_state(SKM_VIEW) != SKM_VIEW_TARGETS && m_switches[SKM_VIEW])
     {
         m_switches[SKM_VIEW]->set_state(SKM_VIEW_TARGETS);
@@ -1303,7 +1553,7 @@ void SkillMenu::init_title()
     m_title->set_visible(true);
 }
 
-void SkillMenu::init_button_row()
+void SkillMenu::init_button_row(int switch_rows)
 {
     m_help = new FormattedTextItem();
     int help_height = 3;
@@ -1315,11 +1565,23 @@ void SkillMenu::init_button_row()
         help_height += 2;
     }
 
+    // The button row and the switch row have to stay on screen: they are the
+    // only way to change the training mode on a touch screen. The help text is
+    // the least important part, so it gets whatever is left -- and disappears
+    // entirely if there is nothing left.
+    int button_rows = 1;
+    if (!is_set(SKMF_SPECIAL) && _button_row_width(m_compact_buttons) > m_cols)
+        button_rows = 2;
+
+    const int room = m_max_coord.y - m_pos.y - button_rows - switch_rows;
+    if (room < help_height)
+        help_height = max(0, room);
+
     m_help->set_bounds(m_pos, coord_def(m_max_coord.x, m_pos.y + help_height));
     m_pos.y += help_height;
     m_ff->attach_item(m_help);
     m_help->set_fg_colour(LIGHTGREY);
-    m_help->set_visible(true);
+    m_help->set_visible(help_height > 0);
 
     if (!is_set(SKMF_SPECIAL))
     {
@@ -1328,7 +1590,7 @@ void SkillMenu::init_button_row()
         m_help_button->set_id(SKM_HELP);
         m_help_button->add_hotkey('?');
         m_help_button->set_highlight_colour(YELLOW);
-        add_item(m_help_button, 23, m_pos);
+        add_item(m_help_button, m_compact_buttons ? 8 : 23, m_pos);
 
         // middle button is used to display [a-z] legends, and also to set a
         // skill target in the proper mode.
@@ -1336,24 +1598,36 @@ void SkillMenu::init_button_row()
         m_middle_button->add_hotkey('=');
         m_middle_button->set_id(SKM_SET_TARGET);
         m_middle_button->set_highlight_colour(YELLOW);
-        add_item(m_middle_button, 24, m_pos);
+        add_item(m_middle_button, m_compact_buttons ? 11 : 24, m_pos);
 
         // right button is either blank or shows target clearing options.
         m_clear_targets_button = new FormattedTextItem();
         m_clear_targets_button->set_id(SKM_CLEAR_TARGETS);
         m_clear_targets_button->add_hotkey('-');
         m_clear_targets_button->set_highlight_colour(YELLOW);
-        add_item(m_clear_targets_button, 25, m_pos);
+        add_item(m_clear_targets_button, m_compact_buttons ? 10 : 25, m_pos);
         refresh_button_row();
     }
 }
 
-void SkillMenu::init_switches()
+/**
+ * Build the toggle switches, without placing them. init() needs to know how
+ * many rows they take before it can size the help text.
+ */
+void SkillMenu::build_switches()
 {
+    // On a narrow screen the trailing labels ("mode", "skill", "skills") cost
+    // more room than the switch they describe, and the switch text already
+    // says what it does.
+    const char *mode_label  = m_compact_buttons ? "" : "mode";
+    const char *skill_label = m_compact_buttons ? "" : "skill";
+    const char *show_label  = m_compact_buttons ? "" : "skills";
+    const char *level_label = m_compact_buttons ? "" : "level";
+
     SkillMenuSwitch* sw;
     if (!you.has_mutation(MUT_DISTRIBUTED_TRAINING))
     {
-        sw = new SkillMenuSwitch("mode", '/');
+        sw = new SkillMenuSwitch(mode_label, '/');
         m_switches[SKM_MODE] = sw;
         sw->add(SKM_MODE_AUTO);
         if (!is_set(SKMF_SPECIAL) && !is_set(SKMF_SIMPLE))
@@ -1362,9 +1636,8 @@ void SkillMenu::init_switches()
             sw->set_state(SKM_MODE_MANUAL);
         sw->update();
         sw->set_id(SKM_MODE);
-        add_item(sw, sw->size(), m_pos);
 
-        sw = new SkillMenuSwitch("skill", '|');
+        sw = new SkillMenuSwitch(skill_label, '|');
         m_switches[SKM_DO] = sw;
         if (!is_set(SKMF_EXPERIENCE)
             && (is_set(SKMF_SIMPLE) || Options.skill_focus != SKM_FOCUS_ON))
@@ -1378,9 +1651,8 @@ void SkillMenu::init_switches()
         sw->add_hotkey('\t');
         sw->update();
         sw->set_id(SKM_DO);
-        add_item(sw, sw->size(), m_pos);
 
-        sw = new SkillMenuSwitch("skills", '*');
+        sw = new SkillMenuSwitch(show_label, '*');
         m_switches[SKM_SHOW] = sw;
         sw->add(SKM_SHOW_DEFAULT);
         if (!is_set(SKMF_SIMPLE))
@@ -1391,18 +1663,16 @@ void SkillMenu::init_switches()
         }
         sw->update();
         sw->set_id(SKM_SHOW);
-        add_item(sw, sw->size(), m_pos);
     }
 
     if (is_set(SKMF_CHANGED))
     {
-        sw = new SkillMenuSwitch("level", '_');
+        sw = new SkillMenuSwitch(level_label, '_');
         m_switches[SKM_LEVEL] = sw;
         sw->add(SKM_LEVEL_ENHANCED);
         sw->add(SKM_LEVEL_NORMAL);
         sw->update();
         sw->set_id(SKM_LEVEL);
-        add_item(sw, sw->size(), m_pos);
     }
 
     sw = new SkillMenuSwitch("", '!');
@@ -1416,7 +1686,8 @@ void SkillMenu::init_switches()
         if (!you.auto_training)
             sw->set_state(SKM_VIEW_COST);
 
-        if (!you.has_mutation(MUT_DISTRIBUTED_TRAINING))
+        // Without a visible view column there is nowhere to show a target.
+        if (!you.has_mutation(MUT_DISTRIBUTED_TRAINING) && m_progress_size > 0)
             sw->add(SKM_VIEW_TARGETS);
     }
 
@@ -1436,7 +1707,40 @@ void SkillMenu::init_switches()
 
     sw->update();
     sw->set_id(SKM_VIEW);
-    add_item(sw, sw->size(), m_pos);
+}
+
+void SkillMenu::place_switches()
+{
+    // The switches always start on a line of their own: sharing a line with
+    // the last legend button leaves them wrapped into a ragged column on
+    // narrow screens.
+    m_pos.x = 1;
+    ++m_pos.y;
+    for (auto &entry : m_switches)
+        add_item(entry.second, entry.second->size(), m_pos);
+}
+
+/**
+ * Number of rows the switches will occupy, using the same wrapping rule as
+ * add_item().
+ */
+int SkillMenu::switch_rows() const
+{
+    int rows = 1;
+    int x = 1;
+    for (const auto &entry : m_switches)
+    {
+        const int size = entry.second->size();
+        if (size <= 0)
+            continue;
+        if (x + size > m_max_coord.x)
+        {
+            x = 1;
+            ++rows;
+        }
+        x += size + 1;
+    }
+    return rows;
 }
 
 void SkillMenu::refresh_display()
@@ -1465,16 +1769,22 @@ void SkillMenu::refresh_button_row()
 {
     if (is_set(SKMF_SPECIAL))
         return;
+
+    // On narrow screens the legends have to be short enough for the three
+    // buttons to share one line; the keys themselves are what matters.
+    const bool compact = m_compact_buttons;
     const string helpstring = "[<yellow>?</yellow>] ";
     const string azstring = "[<yellow>a</yellow>-<yellow>z</yellow>] ";
 
-    string legend = is_set(SKMF_SIMPLE) ? "Skill descriptions" : "Help";
+    string legend = compact ? "Help" :
+                    is_set(SKMF_SIMPLE) ? "Skill descriptions" : "Help";
     string midlegend = "";
     string clearlegend = "";
     if (is_set(SKMF_HELP))
     {
-        legend = is_set(SKMF_SIMPLE) ? "Return to skill selection"
-                 : "<w>Help</w>";
+        legend = compact ? "<w>Back</w>" :
+                 is_set(SKMF_SIMPLE) ? "Return to skill selection"
+                                     : "<w>Help</w>";
         midlegend = azstring + "skill descriptions";
     }
     else if (!is_set(SKMF_SIMPLE) && get_state(SKM_VIEW) == SKM_VIEW_TARGETS)
@@ -1482,16 +1792,22 @@ void SkillMenu::refresh_button_row()
         if (is_set(SKMF_SET_TARGET))
         {
             midlegend = azstring + "set skill target";
-            clearlegend = "[<yellow>-</yellow>] clear selected target";
+            clearlegend = compact ? "[<yellow>-</yellow>] clear"
+                                  : "[<yellow>-</yellow>] clear selected target";
         }
         else
         {
-            midlegend = "[<yellow>=</yellow>] set a skill target";
-            clearlegend = "[<yellow>-</yellow>] clear all targets";
+            midlegend = compact ? "[<yellow>=</yellow>] target"
+                                : "[<yellow>=</yellow>] set a skill target";
+            clearlegend = compact ? "[<yellow>-</yellow>] clear"
+                                  : "[<yellow>-</yellow>] clear all targets";
         }
     }
-    else if (!you.has_mutation(MUT_DISTRIBUTED_TRAINING)) // SKM_VIEW_TARGETS unavailable for Gn
-        midlegend = "[<yellow>=</yellow>] set a skill target";
+    // SKM_VIEW_TARGETS is unavailable for Gnolls, and for screens without a
+    // view column to show the target in.
+    else if (!you.has_mutation(MUT_DISTRIBUTED_TRAINING) && m_progress_size > 0)
+        midlegend = compact ? "[<yellow>=</yellow>] target"
+                            : "[<yellow>=</yellow>] set a skill target";
 
     m_help_button->set_text(helpstring + legend);
     m_middle_button->set_text(midlegend);
@@ -1767,29 +2083,39 @@ SizeReq UISkillMenu::_get_preferred_size(Direction dim, int /*prosp_width*/)
 {
 #ifdef USE_TILE_LOCAL
     SizeReq ret;
-    if (!dim)
-        ret = { 90, 90 };
-    else
-        ret = { 25, 38 };
+    const FontWrapper *font = tiles.get_crt_font();
+    const int f = dim ? (int)font->char_height() : (int)font->char_width();
 
-    const FontWrapper* font = tiles.get_crt_font();
-    const int f = !dim ? font->char_width() : font->char_height();
+    if (dim)
+    {
+        // Rows: the entry grid (SK_ARR_LN) plus the title, help, button and
+        // switch rows.
+        ret = { SK_ARR_LN + 6, SK_ARR_LN + 20 };
+    }
+    else
+    {
+        // Columns: report the width the menu will actually use at this screen
+        // size, and allow it to shrink down to the most compact layout so that
+        // a narrow window doesn't get a popup wider than itself.
+        ret = { SK_MIN_COLS, _menu_width_cells(ui::narrow::screen_columns()) };
+    }
+
     ret.min *= f;
     ret.nat *= f;
 
     return ret;
 #else
     if (!dim)
-        return { 80, 80 };
+        return { SK_MIN_COLS, SK_MAX_COLS };
     else
-        return { 24, 24 };
+        return { 24, SK_ARR_LN + 12 };
 #endif
 }
 
 void UISkillMenu::_allocate_region()
 {
     skm.reset();
-    skm.init(flag, m_region.height);
+    skm.init(flag, coord_def(m_region.width, m_region.height));
 }
 
 void UISkillMenu::_render()
