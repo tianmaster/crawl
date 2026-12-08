@@ -383,7 +383,8 @@ def main():
             continue
         f_path = os.path.join(args.datadir, f_name)
         try:
-            species_spec = yaml.safe_load(open(f_path, encoding='utf-8'))
+            with open(f_path, encoding='utf-8') as source_file:
+                species_spec = yaml.safe_load(source_file)
         except yaml.YAMLError as e:
             print("Failed to load %s: %s" % (f_name, e))
             sys.exit(1)

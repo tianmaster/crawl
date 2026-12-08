@@ -8,12 +8,14 @@
   * [Fedora](#fedora)
   * [Other Linux / Unix](#other-linux--unix)
   * [AppImage](#appimage)
-  * [macOS](#macOS)
+  * [macOS](#macos)
   * [Windows](#windows)
     * [MSYS2 (Recommended)](#msys2-recommended)
     * [Windows Subsystem for Linux (WSL)](#windows-subsystem-for-linux-wsl)
     * [Visual Studio](#visual-studio)
   * [Android](#android)
+    * [Linux Build](#linux-build)
+    * [Windows 11 Native Build (MSYS2)](#windows-11-native-build-msys2)
 * [Advanced](#advanced)
   * [ccache](#ccache)
   * [Installing For All Users](#installing-for-all-users)
@@ -454,8 +456,102 @@ Troubleshooting tips:
 
 ## Android
 
-The android build is done within Android Studio, or at the command line via
-gradle. See [docs/develop/android.txt](docs/develop/android.txt) for details.
+The Android build uses DCSS's SDL2-based rendering with the Android NDK.
+See [docs/develop/android.txt](docs/develop/android.txt) for full details.
+
+### Linux Build
+
+The traditional build method uses an Ubuntu/Debian host:
+
+```sh
+# Install prerequisites
+sudo apt install build-essential libpng-dev default-jdk
+
+# Set up environment
+export ANDROID_SDK_ROOT=/path/to/android/sdk
+export ANDROID_HOME=$ANDROID_SDK_ROOT
+
+# Prepare Android project (from crawl-ref/source/)
+make ANDROID=1 android
+
+# Build APK (from crawl-ref/source/android-project/)
+./gradlew :app:assembleBuildTest
+```
+
+### Windows 11 Native Build (MSYS2)
+
+You can build the Android APK entirely on Windows 11 without WSL. This
+requires MSYS2 (MinGW64) for the `make android` step and the Gradle
+wrapper for the APK build.
+
+**Prerequisites:**
+
+| Component | Version | Install |
+|-----------|---------|---------|
+| MSYS2 MinGW64 | latest | https://www.msys2.org/ |
+| JDK | 21+ | [Microsoft OpenJDK](https://learn.microsoft.com/java/openjdk/download) or [Temurin](https://adoptium.net/) |
+| Android SDK | API 35 | Via Android Studio or `sdkmanager` |
+| Android NDK | r28 (28.2.13676358) | `sdkmanager "ndk;28.2.13676358"` |
+| Build-Tools | 35.0.0 | `sdkmanager "build-tools;35.0.0"` |
+
+MSYS2 packages needed:
+
+```sh
+pacman -S base-devel git mingw-w64-x86_64-toolchain mingw-w64-x86_64-python-yaml
+```
+
+**Source Patches Required (if building from upstream):**
+
+The Windows build needs a few small patches to the DCSS source:
+
+1. `source/Makefile`: Add `ifndef ANDROID` guard inside the `ifdef msys`
+   block, and add the `android-jni-symlinks` target.
+2. `source/android-project/jni/Application.mk`: Add
+   `APP_SHORT_COMMANDS := true` to use response files (avoids Windows
+   command-line length limits).
+3. JNI symlink fixup scripts (`fix-jni-junctions.ps1` /
+   `fix-jni-symlinks.sh`) to replace Git text-file symlinks with
+   Windows directory junctions.
+
+See [android.txt](docs/develop/android.txt) for exact patch details.
+
+**Build Steps (MSYS2 MinGW 64-bit shell):**
+
+```sh
+# 1. Set environment
+export JAVA_HOME="/c/Program Files/Microsoft/jdk-21.0.10.7-hotspot"
+export ANDROID_SDK_ROOT="$LOCALAPPDATA/Android/Sdk"
+export ANDROID_HOME="$ANDROID_SDK_ROOT"
+export PATH="$JAVA_HOME/bin:$PATH"
+
+# 2. Prepare Android project
+cd crawl-ref/source
+git submodule update --init
+make -j1 ANDROID=1 android
+
+# 3. Create local.properties (adjust username)
+echo 'sdk.dir=C:\\Users\\YourName\\AppData\\Local\\Android\\Sdk' \
+  > android-project/local.properties
+
+# 4. Build unsigned test APK
+cd android-project
+./gradlew.bat :app:assembleBuildTest --no-daemon
+# Output: app/build/outputs/apk/buildTest/app-buildTest-unsigned.apk
+
+# 5. Or build signed release APK (requires keystore at crawl-ref/crawlkey.jks)
+./gradlew.bat :app:assembleRelease --no-daemon
+# Output: app/build/outputs/apk/release/app-release.apk
+```
+
+**Signing Configuration:**
+
+Place a Java keystore file at `crawl-ref/crawlkey.jks`. The
+`build.gradle.in` template detects it. Supply signing credentials via
+Gradle properties `-PCRAWL_STORE_PASSWORD=... -PCRAWL_KEY_ALIAS=...
+-PCRAWL_KEY_PASSWORD=...`.
+
+See [docs/develop/android.txt](docs/develop/android.txt) for signing
+details, troubleshooting, and the MSYS2 convenience alias.
 
 ## Advanced
 

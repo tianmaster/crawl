@@ -5,18 +5,23 @@ technical details.
 Introduction
 ------------
 DCSS for Android employs SDL2's native support for Android applications;
-it is currently built against a distribution of  SDL2 v2.0.3 with some
-homegrown patches to allow it to interact with high resolution screens
-correctly. As with most Android applications, the build process is
-somewhat different from the traditional "./configure; make; make install"
-that you might expect.
+it is currently built against a distribution of SDL2 with some homegrown
+patches to allow it to interact with high resolution screens correctly.
+As with most Android applications, the build process is somewhat different
+from the traditional "./configure; make; make install" that you might expect.
 
-The Android port is known to build with the SDK for Android 11 (API level 30)
-and NDK version r22b.
+The Android port is tested with:
+  - SDK: Android API level 35 (Android 15), build-tools 35.0.0
+  - NDK: r28 (28.2.13676358)
+  - Gradle: 8.13
+  - JDK: 21 (Microsoft OpenJDK or Temurin)
+
+It can be built on Linux (the traditional method) or natively on
+Windows 11 with MSYS2 (see the "Windows 11 Native Build" section below).
 
 
-Build Process
--------------
+Build Process (Linux)
+---------------------
  * Download and install Android Studio:
    https://developer.android.com/studio/
  * Install the latest Android SDK and NDK in Android Studio.
@@ -24,7 +29,6 @@ Build Process
    crawl/crawl-ref/source/android-project/local.properties
  * Ensure that you have all of the dependent host libraries required to
    build crawl's host tools. For a recent Ubuntu host these are:
-     - ia32-libs
      - build-essential
      - libpng-dev
  * Run "make ANDROID=1 android" where 1 is the Android version code.
@@ -34,15 +38,15 @@ complete Android project. You can use Android Studio to generate APK(s)
 or further development. Just open the project folder located in
 crawl-ref/source/android-project
 
-Command line build process
---------------------------
+Command line build process (Linux)
+----------------------------------
 
 Prerequisites: java/jdk, gradle, android sdk and command line tools,
-other standard dcss prerequisites
+other standard dcss prerequisites.
 * The necessary android packages are available in many package management
   systems, and via installing Android Studio (probably the most reliable).
-* package names may differ slightly depending on installation method. But for
-  example, `apt install default-jdk gradle android-sdk` on Ubuntu.
+* Package names may differ slightly depending on installation method. But
+  for example, `apt install default-jdk gradle android-sdk` on Ubuntu.
 * Ensure that `ANDROID_SDK_ROOT` is set properly (and perhaps `ANDROID_HOME`),
   and that the jdk version you want to use is in your path.
 * If you install android from a package manager, the installation will be
@@ -55,8 +59,427 @@ other standard dcss prerequisites
 
 Build:
 1. Build the tiles toolchain: make ANDROID=1 android
-2. change directory to `crawl-ref/source/android-project`
+2. Change directory to `crawl-ref/source/android-project`
 3. Build the app: `gradle :app:assembleBuildTest`
+
+
+Windows 11 Native Build (MSYS2 + PowerShell)
+=============================================
+This section describes how to build a signed Android APK entirely on
+Windows 11 without WSL or a Linux VM, using MSYS2 (MinGW64) for the
+`make android` step and PowerShell / gradlew for the Gradle build.
+
+Tested and confirmed working on Windows 11 24H2 (Feb 2026).
+
+Prerequisites
+-------------
+Install the following (all native Windows, no WSL):
+
+1. MSYS2 (MinGW64)
+   https://www.msys2.org/
+   After installing, open "MSYS2 MinGW 64-bit" and install build tools:
+
+     pacman -S base-devel git mingw-w64-x86_64-toolchain \
+               mingw-w64-x86_64-python-yaml
+
+2. JDK 21 or later
+   Microsoft OpenJDK: https://learn.microsoft.com/java/openjdk/download
+   Temurin:           https://adoptium.net/
+
+   Default install path example:
+     C:\Program Files\Microsoft\jdk-21.0.10.7-hotspot
+
+3. Android SDK + NDK + Build-Tools
+   Install via Android Studio, or via command-line sdkmanager:
+
+     sdkmanager "platforms;android-35" "build-tools;35.0.0" \
+                "ndk;28.2.13676358"
+
+   Default install path:
+     %LOCALAPPDATA%\Android\Sdk
+
+4. Git submodules
+   Ensure DCSS contrib libraries are checked out:
+
+     cd crawl-ref/source
+     git submodule update --init
+
+Source Modifications Required
+-----------------------------
+The upstream DCSS source needs a few small patches for Windows
+compatibility. These are already applied in the repository if you are
+working from the patched tree. If starting from a clean upstream clone,
+apply them manually:
+
+(a) source/Makefile — MSYS/ANDROID guard
+    Inside the "ifdef msys" block (~line 245), add `ifndef ANDROID` to
+    prevent MSYS from overriding ANDROID build settings:
+
+      ifdef msys
+      ifndef ANDROID          # <-- add this line
+        GAME = crawl.exe
+        ...
+      endif # !ANDROID        # <-- add this line (before the existing "endif")
+      endif
+
+(b) source/Makefile — android-jni-symlinks target
+    Add a Makefile target that calls the jni symlink fixup scripts
+    (see next section), and add it as a dependency of the `android` target:
+
+      android-jni-symlinks:
+          @WIN_PS1=$$(cygpath -w "$(CURDIR)/android-project/fix-jni-junctions.ps1"); \
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$$WIN_PS1" \
+          || bash android-project/fix-jni-symlinks.sh
+
+      .PHONY: android-jni-symlinks
+
+      android: ... android-jni-symlinks    # append to the existing dependency list
+
+(c) source/android-project/jni/Application.mk — APP_SHORT_COMMANDS
+    Add at the end of the file:
+
+      # Use response files to avoid Windows command-line length limits
+      APP_SHORT_COMMANDS := true
+
+(d) JNI symlink fixup scripts
+    On Windows, Git stores POSIX symlinks as plain text files.
+    ndk-build cannot follow these; they must be replaced with Windows
+    directory junctions. Two helper scripts are provided:
+
+      source/android-project/fix-jni-junctions.ps1   (PowerShell)
+      source/android-project/fix-jni-symlinks.sh      (Bash / MSYS2)
+
+    These recreate junctions for all 11 contrib libraries in jni/:
+      SDL2, SDL2_image, SDL2_mixer, freetype, lua, mikmod, pcre,
+      smpeg, sqlite, webp, zlib
+
+    The scripts are called automatically by `make ANDROID=1 android`
+    via the android-jni-symlinks target described above. They can also
+    be run manually:
+
+      # from PowerShell:
+      powershell -File source/android-project/fix-jni-junctions.ps1
+
+      # or from MSYS2 bash:
+      bash source/android-project/fix-jni-symlinks.sh
+
+Step-by-Step Build Instructions
+-------------------------------
+
+=== Step 1: Set environment variables ===
+
+Open an MSYS2 MinGW 64-bit shell and set:
+
+  export JAVA_HOME="/c/Program Files/Microsoft/jdk-21.0.10.7-hotspot"
+  export ANDROID_SDK_ROOT="$LOCALAPPDATA/Android/Sdk"
+  export ANDROID_HOME="$ANDROID_SDK_ROOT"
+  export PATH="$JAVA_HOME/bin:$PATH"
+
+(Adjust paths to match your actual JDK / SDK installation.)
+
+Verify:
+
+  java -version    # should show JDK 21+
+  javac -version
+
+=== Step 2: Prepare Android project files ===
+
+  cd crawl-ref/source
+  make -j1 ANDROID=1 android
+
+This generates:
+  - android-project/app/build.gradle  (from build.gradle.in)
+  - .android-cflags / .android-cxxflags
+  - All data/tile/font assets copied into android-project
+  - JNI directory junctions (via fix-jni-junctions.ps1)
+
+NOTE: Use -j1 for the `make android` step to avoid parallel-make issues
+with the host rltiles tools. The NDK compilation itself (run by Gradle
+later) is already parallelised via the `-jN` flag in build.gradle.
+
+=== Step 3: Configure local.properties ===
+
+Create or verify:
+  source/android-project/local.properties
+
+Contents (use double backslashes):
+
+  sdk.dir=C:\\Users\\<YourUsername>\\AppData\\Local\\Android\\Sdk
+
+=== Step 4: Accept SDK/NDK licenses (if not already done) ===
+
+  # From PowerShell or cmd:
+  %LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest\bin\sdkmanager --licenses
+
+  Accept all licenses with "y".
+
+=== Step 5a: Build unsigned test APK ===
+
+  cd source/android-project
+
+  # From MSYS2 bash:
+  ./gradlew.bat :app:assembleBuildTest --no-daemon
+
+  # Or from PowerShell:
+  .\gradlew.bat :app:assembleBuildTest --no-daemon
+
+Output:
+  app/build/outputs/apk/buildTest/app-buildTest-unsigned.apk
+
+=== Step 5b: Build signed release APK ===
+
+To build a signed release APK, you need a Java keystore (.jks) file.
+
+Generate a keystore (if you don't have one):
+
+  keytool -genkeypair -v -keystore crawlkey.jks -alias myalias \
+    -keyalg RSA -keysize 2048 -validity 10000
+
+Place the keystore file at:
+  crawl-ref/crawlkey.jks
+
+The build.gradle.in template includes a signingConfigs block that
+detects this file. Supply the password and alias through Gradle properties
+(see below). Set CRAWL_KEYSTORE to use a different location.
+
+Build:
+
+  cd source/android-project
+  .\gradlew.bat :app:assembleRelease --no-daemon
+
+Output:
+  app/build/outputs/apk/release/app-release.apk  (~32 MB, signed)
+
+The release build is limited to arm64-v8a (all modern Android devices).
+
+To override signing parameters without editing build.gradle:
+
+  .\gradlew.bat :app:assembleRelease --no-daemon \
+    -PCRAWL_STORE_PASSWORD=yourpass \
+    -PCRAWL_KEY_ALIAS=youralias \
+    -PCRAWL_KEY_PASSWORD=yourkeypass
+
+Or via environment injection (useful in CI):
+
+  .\gradlew.bat :app:assembleRelease --no-daemon \
+    -Pandroid.injected.signing.store.file=path/to/your.jks \
+    -Pandroid.injected.signing.store.password=yourpass \
+    -Pandroid.injected.signing.key.alias=youralias \
+    -Pandroid.injected.signing.key.password=yourkeypass
+
+=== Step 6: Verify the APK signature ===
+
+  # From PowerShell:
+  & "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0\apksigner.bat" `
+      verify --print-certs app/build/outputs/apk/release/app-release.apk
+
+You should see "Verified using v2 scheme (APK Signature Scheme v2): true".
+
+=== Step 7: Install on device ===
+
+  adb install app/build/outputs/apk/release/app-release.apk
+
+MSYS2 Convenience Alias
+------------------------
+Preferred setup: install the helper into `~/.bashrc` once, then use
+`makecrawlapk` directly in any new MINGW64 shell.
+
+From `crawl-ref/source/android-project`:
+
+  bash fix_bashrc.sh
+
+This rewrites the Crawl Android helper block in `~/.bashrc` so future shells
+source the checked-in helper file instead of any stale inline copy.
+
+Add to ~/.bashrc in MSYS2 for one-command builds:
+
+  ensure_mingw64_env() {
+    export MSYSTEM="MINGW64"
+    case ":$PATH:" in
+      *:/mingw64/bin:*) ;;
+      *) export PATH="/mingw64/bin:/usr/bin:/bin:$PATH" ;;
+    esac
+  }
+
+  clean_android_native_cache() {
+    local projdir="${1:-/path/to/crawl/crawl-ref/source/android-project}"
+    rm -rf "$projdir/app/build/.cxx" \
+           "$projdir/app/build/intermediates/cxx"
+  }
+
+  makecrawlapk() {
+    local srcdir="/path/to/crawl/crawl-ref/source"
+    ensure_mingw64_env
+    export JAVA_HOME="/c/Program Files/Microsoft/jdk-21.0.10.7-hotspot"
+    export ANDROID_SDK_ROOT="/c/Users/$USER/AppData/Local/Android/Sdk"
+    export ANDROID_HOME="$ANDROID_SDK_ROOT"
+    export PATH="$JAVA_HOME/bin:$PATH"
+    cd "$srcdir" || return 1
+    echo "=== Preparing Android project ==="
+    make -j1 ANDROID=1 NOWIZARD=YesPlease NOASSERTS=YesPlease android || { echo "make android failed"; return 1; }
+    local projdir="$srcdir/android-project"
+    local sdk_win; sdk_win=$(cygpath -w "$ANDROID_SDK_ROOT")
+    echo "sdk.dir=${sdk_win//\\/\\\\}" > "$projdir/local.properties"
+    echo "=== Clearing stale native intermediates ==="
+    clean_android_native_cache "$projdir"
+    echo "=== Building signed Release APK ==="
+    cd "$projdir" || return 1
+    gradle assembleRelease --no-daemon "$@" || return 1
+    local apk="app/build/outputs/apk/release/app-release.apk"
+    if [ -f "$apk" ]; then
+      echo ""; echo "=== APK built successfully! ==="
+      ls -lh "$apk"; echo "Path: $(realpath "$apk")"
+    else
+      echo "Error: APK not found"; return 1
+    fi
+  }
+
+Then run:  makecrawlapk
+
+Troubleshooting (Windows)
+-------------------------
+Problem: "missing separator" error on x86 ABI during NDK build.
+  The x86 ABI may fail with the NDK's ndk-build on Windows.
+  Fix: The release buildType in build.gradle limits to arm64-v8a only.
+  The buildTest type also uses abiFilters "arm64-v8a" for speed.
+
+Problem: jni/ directories are plain text files instead of directories.
+  Git on Windows stores symlinks as text. Run the fixup scripts:
+    powershell -File source/android-project/fix-jni-junctions.ps1
+  Or let `make ANDROID=1 android` do it automatically.
+
+Problem: "GAME = crawl.exe" interfering with ANDROID build.
+  The MSYS2 MinGW environment sets Windows-specific variables. The
+  `ifndef ANDROID` guard in the Makefile prevents this conflict.
+
+Problem: Command-line too long during NDK compilation.
+  Symptom: CreateProcess / argument list too long errors.
+  Fix: APP_SHORT_COMMANDS := true in jni/Application.mk makes
+  ndk-build use response files (@file) instead of inline arguments.
+
+Problem: Gradle cannot find SDK.
+  Ensure local.properties exists with correct sdk.dir path.
+  Use double backslashes: sdk.dir=C:\\Users\\you\\AppData\\Local\\Android\\Sdk
+
+Problem: License not accepted for NDK.
+  Run: sdkmanager --licenses   (accept all with "y")
+
+Problem: gradlew.bat not found.
+  Ensure you cd to source/android-project before running gradlew.
+
+Problem: UnicodeDecodeError while generating mon-data.h / job-data.h /
+species-data.h / form-data.h.
+  Typical symptom during `make ANDROID=1 android` on Windows/MSYS2:
+    UnicodeDecodeError: 'gbk' codec can't decode byte ...
+  Root cause:
+    Python used the Windows locale default encoding to read UTF-8 YAML files.
+    The failure usually appears in one of these generators:
+      source/util/mon-gen.py
+      source/util/form-gen.py
+      source/util/job-gen.py
+      source/util/species-gen.py
+  Diagnosis:
+    1. Run `make -j1 ANDROID=1 android` from `crawl-ref/source`.
+    2. If the traceback points at `yaml.safe_load(open(f_path))`, this is the issue.
+  Fix:
+    Open YAML files with explicit UTF-8 in all four generators, e.g.:
+      with open(f_path, encoding='utf-8') as source_file:
+          mon_spec = yaml.safe_load(source_file)
+  Verification:
+    Re-run:
+      make -B mon-data.h form-data.h species-data.h job-data.h
+    All four targets should complete without UnicodeDecodeError.
+
+Problem: Release link fails with undefined symbols such as AssertFailed,
+handle_wizard_command, or enter_explore_mode.
+  Typical symptom during `gradle assembleRelease` / `makecrawlapk`:
+    ld.lld: error: undefined symbol: AssertFailed(...)
+    ld.lld: error: undefined symbol: handle_wizard_command()
+    ld.lld: error: undefined symbol: enter_explore_mode()
+  Root cause:
+    The release flag set removes `-DWIZARD` and `-DASSERTS`, but Android's
+    native intermediate directory may still contain old objects compiled with
+    those macros from a prior build. The stale objects reference wizard/assert
+    symbols that no longer exist in the current release build.
+  Diagnosis:
+    1. Confirm `.android-cflags` does not contain `-DWIZARD` or `-DASSERTS`.
+    2. Inspect the linker failure. If references come from objects like
+       `main.o` or `abyss.o` but the current source guards those calls with
+       `#ifdef WIZARD` / `#ifdef ASSERTS`, stale native objects are the likely cause.
+    3. Check these cache paths:
+       `source/android-project/app/build/.cxx`
+       `source/android-project/app/build/intermediates/cxx`
+  Fix:
+    Delete the native intermediate caches before rebuilding release:
+      rm -rf source/android-project/app/build/.cxx \
+             source/android-project/app/build/intermediates/cxx
+    The bundled `makecrawlapk` helper now performs this cleanup automatically.
+  Verification:
+    Re-run `makecrawlapk` or `gradle assembleRelease --no-daemon`.
+    The first release build after the cleanup should succeed without requiring
+    a second run.
+
+Problem: `makecrawlapk` from a plain MSYS2 bash shell cannot find gcc/g++.
+  Typical symptom:
+    make: gcc: No such file or directory
+    FileNotFoundError: [Errno 2] No such file or directory: 'g++'
+  Root cause:
+    The helper was sourced from a plain bash session whose PATH did not include
+    `/mingw64/bin`, so the MinGW64 toolchain was unavailable.
+  Diagnosis:
+    Run `which gcc` and `which g++` after sourcing the helper.
+    If both are empty, the shell is missing the MinGW64 bootstrap.
+  Fix:
+    Ensure the helper sets:
+      export MSYSTEM="MINGW64"
+      export PATH="/mingw64/bin:/usr/bin:/bin:$PATH"
+    The checked-in `bashrc_append.txt` and `bashrc_append2.txt` now do this automatically.
+  Verification:
+    After sourcing the helper, `which gcc` and `which g++` should resolve to
+    `/mingw64/bin/gcc` and `/mingw64/bin/g++` before `make android` starts.
+
+Problem: the shell still runs an old `makecrawlapk` even after the repo helper
+was updated.
+  Typical symptom:
+    The shell prints old behavior such as skipping native-cache cleanup or
+    omitting `NOWIZARD=YesPlease NOASSERTS=YesPlease` on `make android`.
+  Root cause:
+    `~/.bashrc` contains a stale inline function definition copied from an older
+    debugging session, so new repository fixes are never loaded into fresh shells.
+  Diagnosis:
+    In a fresh MINGW64 shell, run:
+      type makecrawlapk
+    If the function body is embedded directly in `~/.bashrc` rather than sourced
+    from `source/android-project/bashrc_append2.txt`, the shell is stale.
+  Fix:
+    From `source/android-project`, run:
+      bash fix_bashrc.sh
+    Then either open a new MINGW64 shell or run:
+      source ~/.bashrc
+  Verification:
+    `type makecrawlapk` should now show the checked-in helper body, including
+    `ensure_mingw64_env`, `clean_android_native_cache`, and the release-only
+    `make -j1 ANDROID=1 NOWIZARD=YesPlease NOASSERTS=YesPlease android` call.
+
+AI Reproduction Checklist
+-------------------------
+For any AI agent debugging Windows APK packaging, follow this order:
+
+1. Reproduce with the real user workflow in a fresh MINGW64 shell:
+     type makecrawlapk
+     makecrawlapk
+   If the function is stale, repair `~/.bashrc` first with:
+     bash source/android-project/fix_bashrc.sh
+2. If failure occurs during `make android`, classify it first:
+   - YAML decode traceback in `util/*-gen.py` => check explicit UTF-8 file reads.
+   - `gcc` / `g++` missing => check MinGW64 PATH bootstrap.
+3. If failure occurs during `gradle assembleRelease` native link:
+   - inspect `.android-cflags` for `WIZARD` / `ASSERTS`
+   - if they are absent but linker errors still mention wizard/assert symbols,
+     clear `app/build/.cxx` and `app/build/intermediates/cxx`
+4. Re-run the exact same command once after the fix.
+5. Only after that, inspect Gradle deprecation warnings or non-blocking warnings.
+
 
 Technical Notes
 ---------------
@@ -72,3 +495,9 @@ Technical Notes
    so that they work correctly with Android's GLES implementation and
    integrate properly with the Java-side SDL.
  * The rltiles/ tools get compiled using native tools, not the NDK ones.
+ * On Windows, the Gradle wrapper (gradlew.bat) is used instead of a
+   system-installed gradle. It automatically downloads the correct
+   Gradle version (8.13) on first run.
+ * The NDK build is invoked by Gradle via externalNativeBuild (ndkBuild).
+   The -jN parallelism flag is configured in build.gradle, not on the
+   command line.

@@ -4,6 +4,23 @@ plugins {
 
 android {
 
+    def releaseKeystoreFile = rootProject.file(project.findProperty('CRAWL_KEYSTORE'))
+    def signRelease = releaseKeystoreFile.isFile() &&
+        ['CRAWL_STORE_PASSWORD', 'CRAWL_KEY_ALIAS', 'CRAWL_KEY_PASSWORD'].every {
+            project.hasProperty(it)
+        }
+
+    signingConfigs {
+        release {
+            if (signRelease) {
+                storeFile releaseKeystoreFile
+                storePassword project.findProperty('CRAWL_STORE_PASSWORD')
+                keyAlias project.findProperty('CRAWL_KEY_ALIAS')
+                keyPassword project.findProperty('CRAWL_KEY_PASSWORD')
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "org.develz.crawl"
         compileSdk = 36
@@ -24,9 +41,20 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            debuggable false
+            jniDebuggable false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            ndk {
+                //noinspection ChromeOsAbiSupport
+                abiFilters "arm64-v8a"
+            }
+            if (signRelease) {
+                signingConfig signingConfigs.release
+            }
         }
         debug {
+            debuggable true
+            jniDebuggable true
         }
         buildTest {
             ndk {

@@ -15,9 +15,16 @@ if len(sys.argv) < 2:
     sys.stderr.write('CXX not specified\n')
     sys.exit(1)
 
-# Not just the name of the compiler, it can have arguments to
-CXX = sys.argv[1]
-command = shlex.split(CXX) + ['-c', 'conftest.cc']
+# argv[1] is the compiler; everything after it is the build's flags
+# (STDFLAG + ALL_CFLAGS). The flags must reach the probe compiles: without
+# -pipe the compiler needs a writable temporary directory just to test a
+# ten-line file, and when TMPDIR is unusable every probe fails silently. The
+# result is an all-#undef config.h, which then breaks unrelated code far from
+# here (e.g. usleep() ends up declared twice in sqldbm.cc).
+command = []
+for arg in sys.argv[1:]:
+    command.extend(shlex.split(arg))
+command += ['-c', 'conftest.cc']
 
 out = open('conftest.cc', 'w')
 out.write("""
@@ -87,6 +94,17 @@ process = Popen(command, stdout=PIPE, stderr=PIPE)
 (output, err) = process.communicate()
 exit_code = process.wait()
 USLEEP = "#define CRAWL_HAVE_USLEEP" if exit_code == 0 else "#undef CRAWL_HAVE_USLEEP"
+
+# Losing all four at once means the probe environment is broken, not that the
+# libc lacks every one of them. Warn loudly instead of quietly writing a
+# config.h that fails somewhere else much later.
+if not any(x.startswith('#define') for x in (FDATASYNC, STRLCPY, MKSTEMP, USLEEP)):
+    sys.stderr.write(
+        'warning: no config.h probe compiled successfully with %r\n'
+        'warning: the compiler could not build a trivial test program; check '
+        'that its temporary directory is writable (TMPDIR/TMP/TEMP).\n'
+        % ' '.join(sys.argv[1:])
+    )
 
 try:
     os.remove('conftest.cc')

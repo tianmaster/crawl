@@ -1,0 +1,279 @@
+# Source this file from MSYS2.
+_CRAWL_SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+
+ensure_mingw64_env() {
+  export MSYSTEM="MINGW64"
+  case ":$PATH:" in
+    *:/mingw64/bin:*) ;;
+    *) export PATH="/mingw64/bin:/usr/bin:/bin:$PATH" ;;
+  esac
+}
+
+# `make` strips TMPDIR/TMP/TEMP from the environment it hands to recipes, so the
+# compiler falls back to C:\Windows for temporary files -- which is not writable
+# -- and every compile that does not use -pipe dies with
+# "Cannot create temporary file in C:\Windows: Permission denied".
+#
+# The worst victim is util/configure.py: its four feature probes all fail and it
+# writes a config.h with every capability #undef'd, which only shows up much
+# later as an unrelated-looking error. Passing the paths as make *command-line*
+# variables sidesteps it: command-line variables are exported to recipes and are
+# inherited by recursive sub-makes.
+build_tmpdir_args() {
+  local tmpdir="${CRAWL_BUILD_TMP:-$(cygpath -m "$_CRAWL_SOURCE_DIR/../.build-tmp")}"
+  local tmpdir_posix
+  tmpdir_posix=$(cygpath -u "$tmpdir" 2>/dev/null) || tmpdir_posix="$tmpdir"
+  mkdir -p "$tmpdir_posix" || return 1
+  printf '%s\n' "TMPDIR=$tmpdir" "TMP=$tmpdir" "TEMP=$tmpdir"
+}
+
+clean_android_native_cache() {
+  local projdir="${1:-$_CRAWL_SOURCE_DIR/android-project}"
+
+  rm -rf "$projdir/app/build/.cxx" \
+         "$projdir/app/build/intermediates/cxx"
+}
+
+resolve_gradle_bin() {
+  local srcdir="$_CRAWL_SOURCE_DIR"
+  local props="$srcdir/android-project/gradle/wrapper/gradle-wrapper.properties"
+  local dist_base dist_dir cached_bin manual_root manual_bin
+
+  # grep -o, not sed: the MSYS2 sed 4.9 that ends up first in PATH does not match
+  # the equivalent s#...#\1#p expression on this file, silently yielding an empty
+  # string and a confusing "Failed to parse Gradle distribution" error.
+  dist_base=$(grep -o 'gradle-[0-9.]*-bin' "$props" 2>/dev/null | head -1)
+  if [ -z "$dist_base" ]; then
+    echo "Failed to parse Gradle distribution from $props" >&2
+    return 1
+  fi
+
+  dist_dir="${dist_base%-bin}"
+  cached_bin=$(find "$HOME/.gradle/wrapper/dists/$dist_base" \
+    -path "*/$dist_dir/bin/gradle" -print -quit 2>/dev/null)
+  if [ -n "$cached_bin" ] && [ -x "$cached_bin" ]; then
+    printf '%s\n' "$(dirname "$cached_bin")"
+    return 0
+  fi
+
+  manual_root="$HOME/.gradle/manual-dists"
+  manual_bin="$manual_root/$dist_dir/bin"
+  if [ -x "$manual_bin/gradle" ]; then
+    printf '%s\n' "$manual_bin"
+    return 0
+  fi
+
+  mkdir -p "$manual_root" || return 1
+  echo "[INFO] Downloading $dist_base.zip for Android build helper" >&2
+  python3 - "$manual_root" "$dist_base" "$dist_dir" <<'PY'
+import shutil
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+dist_base = sys.argv[2]
+dist_dir = sys.argv[3]
+zip_path = root / f"{dist_base}.zip"
+target_dir = root / dist_dir
+url = f"https://services.gradle.org/distributions/{dist_base}.zip"
+
+root.mkdir(parents=True, exist_ok=True)
+if not zip_path.exists():
+    urllib.request.urlretrieve(url, zip_path)
+
+if not target_dir.exists():
+    tmp_dir = root / f"{dist_dir}.tmp"
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as zf:
+        zf.extractall(tmp_dir)
+    extracted = tmp_dir / dist_dir
+    if not extracted.exists():
+        raise SystemExit(f"expected extracted directory {extracted} not found")
+    shutil.move(str(extracted), str(target_dir))
+    shutil.rmtree(tmp_dir)
+PY
+
+  if [ -x "$manual_bin/gradle" ]; then
+    printf '%s\n' "$manual_bin"
+    return 0
+  fi
+
+  echo "Failed to provision Gradle runtime for $dist_base" >&2
+  return 1
+}
+
+# makecrawl: cd to source and make TILES=y, use multicore and ccache
+makecrawl() {
+  ensure_mingw64_env
+  cd "$_CRAWL_SOURCE_DIR" || return
+
+  # Prefer ccache (must be installed and in PATH), and enable parallel builds.
+  export CC="ccache gcc"
+  export CXX="ccache g++"
+  local cpu_count
+  cpu_count=$(nproc 2>/dev/null || echo 1)
+  if [ "$cpu_count" -lt 1 ]; then cpu_count=1; fi
+  MAKEFLAGS="-j${cpu_count}"
+  export MAKEFLAGS
+
+  echo "[INFO] makecrawl: using ${cpu_count} cores, ccache enabled"
+  local -a tmp_args
+  mapfile -t tmp_args < <(build_tmpdir_args)
+  make TILES=y "${tmp_args[@]}" "$@"
+}
+
+# makecrawlapk: build Android Release APK (signed when the keystore is present)
+makecrawlapk() {
+  local srcdir="$_CRAWL_SOURCE_DIR"
+  local gradle_bin
+
+  # Android build env
+  ensure_mingw64_env
+  : "${JAVA_HOME:?Set JAVA_HOME to your JDK directory}"
+  export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$(cygpath -u "$LOCALAPPDATA")/Android/Sdk}}"
+  export ANDROID_HOME="$ANDROID_SDK_ROOT"
+  gradle_bin=$(resolve_gradle_bin) || return 1
+  export PATH="$JAVA_HOME/bin:$gradle_bin:$PATH"
+
+  cd "$srcdir" || return 1
+
+  # make android
+  echo "=== make android ==="
+  local -a tmp_args
+  mapfile -t tmp_args < <(build_tmpdir_args)
+  make -j1 ANDROID=1 NOWIZARD=YesPlease NOASSERTS=YesPlease CFOPTIMIZE="-O3" "${tmp_args[@]}" android || { echo "make android failed"; return 1; }
+
+  local projdir="$srcdir/android-project"
+  if true; then
+    # Forward slashes, not backslashes: local.properties is parsed as a Java
+    # properties file, where a lone backslash starts an escape sequence
+    # ("\U..." swallows the U and yields C:UsersUsername..., which AGP then
+    # rejects with "The filename, directory name, or volume label syntax is
+    # incorrect"). cygpath -m needs no escaping at all.
+    local sdk_dir
+    sdk_dir=$(cygpath -m "$ANDROID_SDK_ROOT" 2>/dev/null) || sdk_dir="$ANDROID_SDK_ROOT"
+    echo "sdk.dir=$sdk_dir" > "$projdir/local.properties"
+  fi
+
+  # The release flag set differs from many dev builds; clear native intermediates
+  # so ndk-build does not link stale objects compiled with WIZARD/ASSERTS.
+  echo "=== clear stale native intermediates ==="
+  clean_android_native_cache "$projdir"
+
+  # build Release APK
+  echo "=== build Release APK ==="
+  cd "$projdir" || return 1
+
+  find_release_apk() {
+    local release_dir="app/build/outputs/apk/release"
+    local metadata="$release_dir/output-metadata.json"
+    local candidate=""
+
+    if [ -f "$metadata" ]; then
+      candidate=$(python - "$metadata" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+meta = Path(sys.argv[1])
+try:
+    data = json.loads(meta.read_text(encoding="utf-8"))
+except Exception:
+    sys.exit(1)
+
+for element in data.get("elements", []):
+    output = element.get("outputFile")
+    if output:
+        print((meta.parent / output).as_posix())
+        break
+PY
+)
+    fi
+
+    if [ -n "$candidate" ] && [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+
+    for candidate in "$release_dir"/app-release.apk \
+                     "$release_dir"/app-release-unsigned.apk; do
+      if [ -f "$candidate" ]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+
+    candidate=$(find "$release_dir" -maxdepth 1 -name '*.apk' -print -quit 2>/dev/null)
+    if [ -n "$candidate" ] && [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+
+    return 1
+  }
+
+  gradle assembleRelease --no-daemon "$@" || { echo "Gradle build failed"; return 1; }
+
+  local apk
+  if apk=$(find_release_apk); then
+    echo ""
+    if [[ "$apk" == *"-unsigned.apk" ]]; then
+      echo "=== APK build success (unsigned) ==="
+      echo "Note: release keystore not found, so Gradle produced an unsigned APK."
+    else
+      echo "=== APK build success! ==="
+    fi
+    ls -lh "$apk"
+    echo "Path: $(realpath "$apk")"
+  else
+    echo "Error: APK not found"
+    return 1
+  fi
+}
+
+# makecrawlapkdev: build a development APK with incremental-friendly settings
+makecrawlapkdev() {
+  local srcdir="$_CRAWL_SOURCE_DIR"
+  local gradle_bin
+  local projdir
+  local apk
+
+  ensure_mingw64_env
+  : "${JAVA_HOME:?Set JAVA_HOME to your JDK directory}"
+  export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$(cygpath -u "$LOCALAPPDATA")/Android/Sdk}}"
+  export ANDROID_HOME="$ANDROID_SDK_ROOT"
+  gradle_bin=$(resolve_gradle_bin) || return 1
+  export PATH="$JAVA_HOME/bin:$gradle_bin:$PATH"
+
+  cd "$srcdir" || return 1
+
+  echo "=== make android (dev) ==="
+  local -a tmp_args
+  mapfile -t tmp_args < <(build_tmpdir_args)
+  make -j1 ANDROID=1 "${tmp_args[@]}" android || { echo "make android failed"; return 1; }
+
+  projdir="$srcdir/android-project"
+  # Forward slashes, not backslashes -- see the note in makecrawlapk.
+  local sdk_dir
+  sdk_dir=$(cygpath -m "$ANDROID_SDK_ROOT" 2>/dev/null) || sdk_dir="$ANDROID_SDK_ROOT"
+  echo "sdk.dir=$sdk_dir" > "$projdir/local.properties"
+
+  echo "=== build Debug APK ==="
+  cd "$projdir" || return 1
+  gradle assembleDebug "$@" || { echo "Gradle debug build failed"; return 1; }
+
+  apk="app/build/outputs/apk/debug/app-debug.apk"
+  if [ -f "$apk" ]; then
+    echo ""
+    echo "=== Debug APK build success! ==="
+    ls -lh "$apk"
+    echo "Path: $(realpath "$apk")"
+  else
+    echo "Error: Debug APK not found"
+    return 1
+  fi
+}

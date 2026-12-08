@@ -243,6 +243,7 @@ ifneq (,$(findstring MSYS,$(uname_S)))
 	msys = Yes
 endif
 ifdef msys
+ifndef ANDROID
 	GAME = crawl.exe
 	bin_prefix = .
 	WIN32 = Yes
@@ -265,6 +266,7 @@ ifdef msys
 	ifeq ($(shell gcc -v -static -static-libstdc++ 2>&1 | grep 'unrecognized option'),)
 		EXTRA_LIBS += -static -static-libgcc -static-libstdc++
 	endif
+endif # !ANDROID
 endif
 ifeq ($(uname_S),Darwin)
 ifdef MAC_TARGET
@@ -1427,9 +1429,12 @@ ifdef NEED_INSTALL_PATH_REBUILD
 	@echo '$(TRACK_INSTALL_PATH_CFLAGS)' > .install-path-cflags
 endif
 
+ANDROID_RELEASE_DEFINES := $(filter-out -DWIZARD -DASSERTS,$(DEFINES)) -DNDEBUG
+ANDROID_RELEASE_FLAGS := $(CFOPTIMIZE) $(ANDROID_RELEASE_DEFINES) $(filter-out -DWIZARD -DASSERTS,$(CFLAGS_L))
+
 .android-cflags: .cflags
-	@echo $(STDFLAG) $(CFLAGS_L) | sed 's@"@\\"@g' >.android-cxxflags
-	@echo $(CFLAGS_L) | sed 's@"@\\"@g' >.android-cflags
+	@echo $(STDFLAG) $(ANDROID_RELEASE_FLAGS) | sed 's@"@\\"@g' >.android-cxxflags
+	@echo $(ANDROID_RELEASE_FLAGS) | sed 's@"@\\"@g' >.android-cflags
 
 .PHONY: .force-cflags
 
@@ -2143,12 +2148,30 @@ mac-app-console: all
 
 NPROC := $(shell nproc 2>/dev/null || echo 1)
 
-android-project/app/build.gradle: android-project/app/build.gradle.in
+android-project/app/build.gradle: android-project/app/build.gradle.in .ver
 	sed -e "s/@ANDROID_VERSION@/${ANDROID}/" -e "s/@CRAWL_VERSION@/${SRC_VERSION}/" -e "s/@NPROC@/${NPROC}/" <android-project/app/build.gradle.in >android-project/app/build.gradle
 android-project/local.properties: android-project/local.properties.in
-	sed -e "s~@HOME@~${HOME}~" <android-project/local.properties.in >android-project/local.properties
+	@SDK_PATH="$$ANDROID_SDK_ROOT"; \
+	if [ -z "$$SDK_PATH" ]; then SDK_PATH="$$ANDROID_HOME"; fi; \
+	if [ -z "$$SDK_PATH" ] && [ -n "$$LOCALAPPDATA" ]; then SDK_PATH="$$LOCALAPPDATA/Android/Sdk"; fi; \
+	if [ -n "$$SDK_PATH" ] && [ -n "$(msys)" ]; then \
+		SDK_WIN=$$(cygpath -w "$$SDK_PATH" 2>/dev/null || printf '%s\n' "$$SDK_PATH"); \
+		SDK_WIN_ESCAPED=$$(printf '%s\n' "$$SDK_WIN" | sed 's@\\@\\\\@g'); \
+		printf 'sdk.dir=%s\n' "$$SDK_WIN_ESCAPED" >$@; \
+	else \
+		sed -e "s~@HOME@~${HOME}~" <android-project/local.properties.in >android-project/local.properties; \
+	fi
 
-android: greet check-fonts docs install-data .android-cflags android-project/local.properties android-project/app/build.gradle
+android-jni-symlinks:
+ifdef msys
+	@WIN_PS1=$$(cygpath -w "$(CURDIR)/android-project/fix-jni-junctions.ps1"); \
+	powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$$WIN_PS1" \
+	|| bash android-project/fix-jni-symlinks.sh
+endif
+
+.PHONY: android-jni-symlinks
+
+android: greet check-fonts docs install-data .android-cflags android-project/local.properties android-project/app/build.gradle android-jni-symlinks
 ifneq ($(ANDROID),)
 	mkdir -p android-project/app/src/main/res/drawable
 	$(COPY) dat/tiles/logo.png android-project/app/src/main/res/drawable/logo.png
