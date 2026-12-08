@@ -565,7 +565,7 @@ int DungeonRegion::handle_mouse(wm_mouse_event &event)
             if (!(event.mod & TILES_MOD_SHIFT))
             {
                 const int o = you.visible_igrd(you.pos());
-                if (o == NON_ITEM)
+                if (o == NON_ITEM || !i_feel_safe(true) || !can_rest_here(true))
                 {
                     // if on stairs, travel them
                     const dungeon_feature_type feat = env.grid(gc);

@@ -40,15 +40,17 @@ void SkillRegion::draw_tag()
         return;
 
     const skill_type skill = (skill_type) idx;
-    const int apt          = species_apt(skill, you.species);
+    const int apt = species_apt(skill, you.species);
+    const bool manual = you.skill_manual_points[skill] > 0;
 
-    string progress = "";
-
-    string desc = make_stringf("%-14s Skill %4.1f Aptitude %c%d",
+    // "<name> Skill <level> Apt <+N>", with a marker when a manual is in use:
+    // the asterisk is what the '+'/'-' pip in the panel means, spelled out.
+    string desc = make_stringf("%-14s Skill %4.1f Apt %c%d%s",
                                skill_name(skill),
                                you.skill(skill, 10) / 10.0,
                                apt > 0 ? '+' : ' ',
-                               apt);
+                               apt,
+                               manual ? " *manual" : "");
 
     draw_desc(desc.c_str());
 }
@@ -216,7 +218,10 @@ void SkillRegion::pack_buffers()
             if (item.quantity > 0)
                 draw_number(x, y, item.quantity);
 
-            const int apt = species_apt(skill, you.species);
+            int apt = species_apt(skill, you.species);
+            const bool manual = you.skill_manual_points[skill] > 0;
+            if (manual)
+                apt = min(apt + 4,5);
             m_buf.add_icons_tile(_get_aptitude_tile(apt), x, y);
 
             if (item.tile)
@@ -250,7 +255,7 @@ void SkillRegion::update()
         else
             desc.tile = tileidx_skill(skill, you.train[skill]);
         desc.idx      = idx;
-        desc.quantity = you.skills[skill];
+        desc.quantity = you.skill(skill, 1);
 
         if (is_useless_skill(skill) || you.skills[skill] >= 27)
             desc.flag |= TILEI_FLAG_INVALID;

@@ -280,19 +280,19 @@ static void _cgotoxy_touchui(int x, int y, GotoRegion region = GOTO_CRT)
             x = 4; y = (super_small) ? 18 : 21;
             break;
         case TOUCH_V_DOOM:
-            x = 1; y = (super_small) ? 19 : 23;
+            x = 1; y = (super_small) ? 15 : 13;
             break;
         case TOUCH_V_CONTA:
-            x = 1; y = (super_small) ? 20 : 24;
+            x = (super_small) ? 6 : 5; y = (super_small) ? 15 : 17;
             break;
         case TOUCH_V_LIGHT:
-            x = 1; y = (super_small) ? 21 : 25;
+            x = 1; y = (super_small) ? 11 : 25;
             break;
         case TOUCH_T_HP:
-            x = 2; y = crawl_view.hudsz.y;
+            x = 2; y = super_small ? min(20, crawl_view.hudsz.y) : crawl_view.hudsz.y;
             break;
         case TOUCH_T_MP:
-            x = 6; y = crawl_view.hudsz.y;
+            x = 6; y = super_small ? min(20, crawl_view.hudsz.y) : crawl_view.hudsz.y;
             break;
         default:
             // reset state
@@ -540,8 +540,16 @@ public:
     {
         // ox is width from l/h edge; oy is height from top
         // bars are 3chars wide and render down to hudsz.y-1
+        vdraw(ox, oy, crawl_view.hudsz.y - 1, val, max_val);
+    }
+
+    void vdraw(int ox, int oy, int obase, int val, int max_val)
+    {
+        // ox is width from l/h edge; oy is height from top
+        // bars are 3chars wide and render down to obase
         const int bar_width = 3;
-        const int obase     = crawl_view.hudsz.y-1;
+        obase = min(obase, crawl_view.hudsz.y - 1);
+        oy = min(oy, obase);
 
         ASSERT(val <= max_val);
         if (max_val <= 0)
@@ -943,7 +951,7 @@ static void _print_stats_mp(int x, int y)
     if (_is_using_small_layout())
     {
         if (_low_vertical_space())
-            MP_Bar.vdraw(6, 21, you.magic_points, you.max_magic_points);
+            MP_Bar.vdraw(6, 19, 19, you.magic_points, you.max_magic_points);
         else
             MP_Bar.vdraw(6, 26, you.magic_points, you.max_magic_points);
     }
@@ -998,7 +1006,7 @@ static void _print_stats_hp(int x, int y)
     if (_is_using_small_layout())
     {
         if (_low_vertical_space())
-            HP_Bar.vdraw(2, 21, you.hp, you.hp_max);
+            HP_Bar.vdraw(2, 19, 19, you.hp, you.hp_max);
         else
             HP_Bar.vdraw(2, 26, you.hp, you.hp_max);
     }
@@ -1039,21 +1047,22 @@ static void _print_stat(stat_type stat, int x, int y)
 static void _print_stats_doom(int x, int y)
 {
     CGOTOXY(x, y, GOTO_STAT);
+    const bool small_layout = _is_using_small_layout();
 
     // Hide the bar entirely if there is no active doom (since that will be true
     // most of the time).
     if (you.attribute[ATTR_DOOM] == 0 && !Options.always_show_doom_contam)
     {
-        CPRINTF("          ");
+        CPRINTF(small_layout ? "    " : "          ");
         return;
     }
 
     CGOTOXY(x, y, GOTO_STAT);
-    textcolour(HUD_CAPTION_COLOUR);
-    if (!_is_using_small_layout())
+    if (!small_layout)
+    {
+        textcolour(HUD_CAPTION_COLOUR);
         CPRINTF("Doom: ");
-    else
-        CPRINTF("Doom ");
+    }
 
     if (you.attribute[ATTR_DOOM] >= 75)
         textcolour(LIGHTMAGENTA);
@@ -1066,27 +1075,31 @@ static void _print_stats_doom(int x, int y)
     else
         textcolour(DARKGRAY);
 
-    CPRINTF("%d%% ", you.attribute[ATTR_DOOM]);
+    if (small_layout)
+        CPRINTF("%d%%", you.attribute[ATTR_DOOM]);
+    else
+        CPRINTF("%d%% ", you.attribute[ATTR_DOOM]);
     you.redraw_doom = false;
 }
 
 static void _print_stats_contam(int x, int y)
 {
     CGOTOXY(x, y, GOTO_STAT);
+    const bool small_layout = _is_using_small_layout();
 
     // Hide the bar entirely if the player has no contam
     if (you.magic_contamination == 0 && !Options.always_show_doom_contam)
     {
-        CPRINTF("            ");
+        CPRINTF(small_layout ? "    " : "            ");
         return;
     }
 
     CGOTOXY(x, y, GOTO_STAT);
-    textcolour(HUD_CAPTION_COLOUR);
-    if (!_is_using_small_layout())
+    if (!small_layout)
+    {
+        textcolour(HUD_CAPTION_COLOUR);
         CPRINTF("Contam: ");
-    else
-        CPRINTF("Cont ");
+    }
 
     const int contam = max(you.magic_contamination > 0 ? 1 : 0,
                            you.magic_contamination / 10);
@@ -1097,7 +1110,10 @@ static void _print_stats_contam(int x, int y)
     else
         textcolour(DARKGRAY);
 
-    CPRINTF("%d%% ", contam);
+    if (small_layout)
+        CPRINTF("%d%%", contam);
+    else
+        CPRINTF("%d%% ", contam);
     you.redraw_contam = false;
 }
 

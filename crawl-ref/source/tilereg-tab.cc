@@ -47,7 +47,7 @@ void TabbedRegion::set_icon_pos(int idx)
     if (!m_use_small_layout)
         m_tabs[idx].max_y = start_y + m_tabs[idx].height;
     else
-        m_tabs[idx].max_y = start_y + m_tabs[idx].height*2; // spread half size tabs
+        m_tabs[idx].max_y = start_y + m_tabs[idx].height*1.4; // spread half size tabs
 }
 
 void TabbedRegion::reset_icons(int from_idx)
