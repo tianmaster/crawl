@@ -162,6 +162,10 @@ public:
     void calculate_default_options();
     void clrscr();
 
+    // --- BEGIN MODIFICATION ---
+    // 添加这个公共方法以获取窗口尺寸
+    const coord_def& get_window_size() const { return m_windowsz; }
+    // --- END MODIFICATION ---
     void cgotoxy(int x, int y, GotoRegion region = GOTO_CRT);
     GotoRegion get_cursor_region() const;
     void set_cursor_region(GotoRegion region);

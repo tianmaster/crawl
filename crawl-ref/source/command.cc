@@ -5,6 +5,8 @@
 
 #include "AppHdr.h"
 
+#include "ui-narrow.h"
+
 #include "command.h"
 
 #include <cctype>
@@ -234,6 +236,7 @@ static void _print_version()
 #endif
 
     auto title = make_shared<Text>(formatted_string::parse_string(info));
+    ui::narrow::fit_lines(*title, 2);
     title->set_margin_for_sdl(0, 0, 0, 10);
     title_hbox->add_child(std::move(title));
 

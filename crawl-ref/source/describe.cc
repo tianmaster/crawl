@@ -97,6 +97,7 @@
 #endif
 #include "transform.h"
 #include "travel.h"
+#include "ui-narrow.h"
 #include "unicode.h"
 #include "viewchar.h"
 #include "viewmap.h"
@@ -143,8 +144,10 @@ int show_description(const describe_info &inf, const tile_def *tile,
 #else
         UNUSED(tile);
 #endif
-
-        auto title = make_shared<Text>(inf.title);
+        formatted_string fs_name = formatted_string::parse_string(inf.title);
+        auto title = make_shared<Text>(fs_name);
+        // Give item properties a second line before clipping the title.
+        ui::narrow::fit_lines(*title, 2);
         title_hbox->add_child(std::move(title));
 
         title_hbox->set_cross_alignment(Widget::CENTER);
@@ -164,6 +167,7 @@ int show_description(const describe_info &inf, const tile_def *tile,
     };
 
     // TODO: maybe use CMD_MENU_CYCLE_MODE
+
     const char* mores[2] = {
         "[<w>!</w>]: <w>Description</w>|Quote",
         "[<w>!</w>]: Description|<w>Quote</w>",
@@ -181,8 +185,10 @@ int show_description(const describe_info &inf, const tile_def *tile,
             desc_text = text;
         scroller->set_child(text);
         desc_sw->add_child(std::move(scroller));
-        more_sw->add_child(make_shared<Text>(
-                formatted_string::parse_string(mores[i])));
+
+        auto more = make_shared<Text>(formatted_string::parse_string(mores[i]));
+        ui::narrow::fit_lines(*more, 2);
+        more_sw->add_child(std::move(more));
     }
 
     more_sw->set_margin_for_sdl(20, 0, 0, 0);
@@ -193,9 +199,7 @@ int show_description(const describe_info &inf, const tile_def *tile,
     if (!inf.quote.empty())
         vbox->add_child(more_sw);
 
-#ifdef USE_TILE_LOCAL
-    vbox->max_size().width = tiles.get_crt_font()->char_width()*80;
-#endif
+    vbox->max_size().width = ui::narrow::popup_width(0);
 
     auto popup = make_shared<ui::Popup>(vbox);
 
@@ -3909,7 +3913,9 @@ bool describe_feature_wide(const coord_def& pos, bool do_actions)
         icon->set_tile(feat.tile);
         title_hbox->add_child(std::move(icon));
 #endif
-        auto title = make_shared<Text>(feat.title);
+        auto title = make_shared<Text>();
+        title->set_text(feat.title);
+        ui::narrow::fit_lines(*title, 2);
         title->set_margin_for_sdl(0, 0, 0, 10);
         title_hbox->add_child(std::move(title));
         title_hbox->set_cross_alignment(Widget::CENTER);
@@ -3932,12 +3938,12 @@ bool describe_feature_wide(const coord_def& pos, bool do_actions)
                 desc_text += formatted_string::parse_string("<darkgrey>" + feat.quote + "</darkgrey>");
             }
             auto text = make_shared<Text>(desc_text);
+            text->set_wrap_text(true);
             if (&feat != &feats.back())
             {
                 text->set_margin_for_sdl(0, 0, 20, 0);
                 text->set_margin_for_crt(0, 0, 1, 0);
             }
-            text->set_wrap_text(true);
             vbox->add_child(text);
         }
     }
@@ -3952,14 +3958,13 @@ bool describe_feature_wide(const coord_def& pos, bool do_actions)
         footer_text += formatted_string(_feat_action_desc(actions, feat));
         auto footer = make_shared<Text>();
         footer->set_text(footer_text);
+        ui::narrow::fit_lines(*footer, 2);
         footer->set_margin_for_crt(1, 0, 0, 0);
         footer->set_margin_for_sdl(20, 0, 0, 0);
         vbox->add_child(std::move(footer));
     }
 
-#ifdef USE_TILE_LOCAL
-    vbox->max_size().width = tiles.get_crt_font()->char_width()*80;
-#endif
+    vbox->max_size().width = ui::narrow::popup_width(0);
     scroller->set_child(std::move(vbox));
 
     auto popup = make_shared<ui::Popup>(scroller);
@@ -4415,6 +4420,7 @@ command_type describe_item_popup(const item_def &item,
 #endif
 
     auto title = make_shared<Text>(name);
+    ui::narrow::fit_lines(*title, 2);
     title->set_margin_for_sdl(0, 0, 0, 10);
     title_hbox->add_child(std::move(title));
 
@@ -4437,14 +4443,13 @@ command_type describe_item_popup(const item_def &item,
         footer_text += formatted_string(_actions_desc(actions));
         auto footer = make_shared<Text>();
         footer->set_text(footer_text);
+        ui::narrow::fit_lines(*footer, 2);
         footer->set_margin_for_crt(1, 0, 0, 0);
         footer->set_margin_for_sdl(20, 0, 0, 0);
         vbox->add_child(std::move(footer));
     }
 
-#ifdef USE_TILE_LOCAL
-    vbox->max_size().width = tiles.get_crt_font()->char_width()*80;
-#endif
+    vbox->max_size().width = ui::narrow::popup_width(0);
 
     auto popup = make_shared<ui::Popup>(std::move(vbox));
 
@@ -5335,9 +5340,7 @@ void describe_spell(spell_type spell, const monster_info *mon_owner,
     _get_spell_description(spell, mon_owner, desc);
 
     auto vbox = make_shared<Box>(Widget::VERT);
-#ifdef USE_TILE_LOCAL
-    vbox->max_size().width = tiles.get_crt_font()->char_width()*80;
-#endif
+    vbox->max_size().width = ui::narrow::popup_width(0);
 
     auto title_hbox = make_shared<Box>(Widget::HORZ);
 #ifdef USE_TILE
@@ -5351,6 +5354,7 @@ void describe_spell(spell_type spell, const monster_info *mon_owner,
 
     auto title = make_shared<Text>();
     title->set_text(spl_title);
+    ui::narrow::fit_lines(*title, 2);
     title->set_margin_for_sdl(0, 0, 0, 10);
     title_hbox->add_child(std::move(title));
 
@@ -7702,7 +7706,8 @@ int describe_monster(const monster_info &mi, const string& /*footer*/)
 #endif
 
     auto title = make_shared<Text>();
-    title->set_text(inf.title);
+    title->set_text(formatted_string::parse_string(inf.title));
+    ui::narrow::fit_lines(*title, 2);
     title->set_margin_for_sdl(0, 0, 0, 10);
     title_hbox->add_child(std::move(title));
 
@@ -7728,8 +7733,8 @@ int describe_monster(const monster_info &mi, const string& /*footer*/)
     desc = formatted_string::parse_string(raw_desc);
 #endif
 
-    const formatted_string quote = formatted_string(trimmed_string(inf.quote));
-    const formatted_string status_desc = _get_monster_status_descriptions(mi);
+    formatted_string quote = formatted_string(trimmed_string(inf.quote));
+    formatted_string status_desc = _get_monster_status_descriptions(mi);
 
 
     auto desc_sw = make_shared<Switcher>();
@@ -7769,8 +7774,9 @@ int describe_monster(const monster_info &mi, const string& /*footer*/)
                 ? i == 2 ? "|<w>Quote</w>" : "|Quote"
                 : "");
 
-        more_sw->add_child(make_shared<Text>(
-                formatted_string::parse_string(more)));
+        auto more_text = make_shared<Text>(formatted_string::parse_string(more));
+        ui::narrow::fit_lines(*more_text, 2);
+        more_sw->add_child(std::move(more_text));
     }
 
     more_sw->set_margin_for_sdl(20, 0, 0, 0);
@@ -7781,9 +7787,7 @@ int describe_monster(const monster_info &mi, const string& /*footer*/)
     if (!inf.quote.empty() || !status_desc.empty())
         vbox->add_child(more_sw);
 
-#ifdef USE_TILE_LOCAL
-    vbox->max_size().width = tiles.get_crt_font()->char_width()*80;
-#endif
+    vbox->max_size().width = ui::narrow::popup_width(0);
 
     auto popup = make_shared<ui::Popup>(std::move(vbox));
 

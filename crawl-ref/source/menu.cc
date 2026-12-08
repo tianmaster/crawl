@@ -58,6 +58,7 @@
  #include "travel.h"
 #endif
 #include "ui.h"
+#include "ui-narrow.h"
 #include "unicode.h"
 #include "unwind.h"
 #ifdef USE_TILE_LOCAL
@@ -434,10 +435,11 @@ void UIMenu::do_layout(int mw, int num_columns, bool just_checking)
             row_height = text_height + (i == 0 ? 5 : 10);
 
             // wrap titles to two lines if they don't fit
-            if (m_draw_tiles && text_width > mw)
+            if (text_width > mw)
             {
-                formatted_string split = m_font_entry->split(entry.text, mw, UINT_MAX);
-                row_height = max(row_height, (int)m_font_entry->string_height(split));
+                formatted_string split = m_font_entry->split(entry.text, max(0, mw), text_height * 2);
+                row_height = max(row_height, (int)m_font_entry->string_height(split)
+                                             + (i == 0 ? 5 : 10));
             }
             column = num_columns-1;
         }
@@ -469,7 +471,7 @@ void UIMenu::do_layout(int mw, int num_columns, bool just_checking)
                         text += entry.text;
 
                     int w = max_column_width - text_sx - pad_right;
-                    formatted_string split = m_font_entry->split(text, w, UINT_MAX);
+                    formatted_string split = m_font_entry->split(text, max(0, w), text_height * 2);
                     int string_height = m_font_entry->string_height(split);
                     string_height = min(string_height, text_height*2);
                     item_height = max(item_height, string_height);
@@ -664,6 +666,11 @@ public:
     {}
     virtual ~UIMenuMore() {}
 
+    void set_text(const formatted_string& fs)
+    {
+        Text::set_text(fs);
+    }
+
     void set_text_immediately(const formatted_string &fs)
     {
         m_text.clear();
@@ -822,8 +829,18 @@ void UIMenuPopup::_allocate_region()
     else if (m_menu->is_set(MF_USE_TWO_COLUMNS))
     {
         // XX should this be smarter about width for console?
-        if ((num_cols == 1 && m_height+more_height > max_height)
-         || (num_cols == 2 && m_height+more_height <= max_height))
+#ifdef USE_TILE_LOCAL
+        const int min_two_column_width = 2 * (
+            (m_menu->m_ui.menu->m_draw_tiles ? 38 : 0)
+            + 10 * m_menu->m_ui.menu->m_font_entry->char_width()
+            + m_menu->m_ui.menu->pad_right);
+#else
+        const int min_two_column_width = 20;
+#endif
+        if ((num_cols == 1 && menu_w >= min_two_column_width
+                           && m_height+more_height > max_height)
+         || (num_cols == 2 && (menu_w < min_two_column_width
+                           || m_height+more_height <= max_height)))
         {
             m_menu->m_ui.menu->set_num_columns(3 - num_cols);
             ui::restart_layout(); // NORETURN
@@ -1116,6 +1133,9 @@ void UIMenu::pack_buffers()
             if (_has_hotkey_prefix(entry.text.tostring()))
             {
                 formatted_string header = entry.text.chop(5);
+                header = m_font_entry->split(header,
+                    max(0, entry_ex - text_sx - pad_right),
+                    m_font_entry->char_height());
                 m_text_buf.add(header, text_sx, text_sy);
                 text_sx += m_font_entry->string_width(header);
                 text = entry.text;
@@ -1130,7 +1150,7 @@ void UIMenu::pack_buffers()
             int w = entry_ex-text_sx - pad_right;
             int h = m_font_entry->char_height();
             h *= m_menu->is_set(MF_NO_WRAP_ROWS) ? 1 : 2;
-            formatted_string split = m_font_entry->split(text, w, h);
+            formatted_string split = m_font_entry->split(text, max(0, w), h);
             int string_height = m_font_entry->string_height(split);
             text_sy = entry.y + (entry_h - string_height)/2;
 
@@ -1185,6 +1205,12 @@ Menu::Menu(int _flags, const string& tagname, KeymapContext kmc)
     m_ui.scroller = make_shared<UIMenuScroller>();
     m_ui.title = make_shared<Text>();
     m_ui.more = make_shared<UIMenuMore>();
+#ifdef USE_TILE_LOCAL
+    ui::narrow::fit_lines(*m_ui.title, 2);
+    m_ui.more->set_wrap_text(true);
+    m_ui.more->set_ellipsize(true);
+    m_ui.more->max_size().height = tiles.get_crt_font()->char_height() * 2;
+#endif
     m_ui.more->set_visible(false);
     m_ui.vbox = make_shared<Box>(Widget::VERT);
     m_ui.vbox->set_cross_alignment(Widget::STRETCH);

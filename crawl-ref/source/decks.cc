@@ -5,6 +5,8 @@
 
 #include "AppHdr.h"
 
+#include "ui-narrow.h"
+
 #include "decks.h"
 
 #include <algorithm>
@@ -423,6 +425,7 @@ static void _describe_cards(CrawlVector& cards)
         title_hbox->add_child(std::move(icon));
 #endif
         auto title = make_shared<Text>(formatted_string(name, WHITE));
+        ui::narrow::fit_lines(*title, 2);
         title->set_margin_for_sdl(0, 0, 0, 10);
         title_hbox->add_child(std::move(title));
         title_hbox->set_cross_alignment(Widget::CENTER);

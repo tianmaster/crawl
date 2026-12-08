@@ -11,6 +11,8 @@
 #include <cwctype>
 
 #include "ui.h"
+#include "ui-layout.h"
+#include "ui-narrow.h"
 #include "cio.h"
 #include "macro.h"
 #include "state.h"
@@ -333,8 +335,8 @@ void Widget::allocate_region(Region region)
     Region new_region = {
         region.x + margin.left,
         region.y + margin.top,
-        region.width - margin.left - margin.right,
-        region.height - margin.top - margin.bottom,
+        max(0, region.width - margin.left - margin.right),
+        max(0, region.height - margin.top - margin.bottom),
     };
 
     if (m_region == new_region && !alloc_queued)
@@ -488,7 +490,13 @@ vector<int> Box::layout_main_axis(vector<SizeReq>& ch_psz, int main_sz)
         if (align_main == Align::STRETCH)
             ch_psz[i].nat = INT_MAX;
     }
-    ASSERT(extra >= 0);
+    if (extra < 0)
+    {
+        vector<int> minima;
+        for (const auto& sr : ch_psz)
+            minima.push_back(sr.min);
+        return shrink_to_fit(minima, main_sz);
+    }
 
     while (extra > 0)
     {
@@ -521,7 +529,7 @@ vector<int> Box::layout_cross_axis(vector<SizeReq>& ch_psz, int cross_sz)
     for (size_t i = 0; i < m_children.size(); i++)
     {
         const bool stretch = align_cross == STRETCH;
-        ch_sz[i] = stretch ? cross_sz : min(max(ch_psz[i].min, cross_sz), ch_psz[i].nat);
+        ch_sz[i] = max(0, stretch ? cross_sz : min(cross_sz, ch_psz[i].nat));
     }
 
     return ch_sz;
@@ -576,7 +584,16 @@ void Box::_allocate_region()
 
     auto const &m = horz ? cw : ch;
     int extra_main_space = (horz ? m_region.width : m_region.height) - accumulate(m.begin(), m.end(), 0);
-    ASSERT(extra_main_space >= 0);
+    // Defensive: avoid hard abort when layout sums exceed available space.
+    // On very small displays or large font settings it's possible the
+    // accumulated children sizes exceed the container; previously this
+    // ASSERT would abort the process. Instead clamp to 0 and emit a
+    // diagnostic so the UI keeps running and we can investigate logs.
+    if (extra_main_space < 0)
+    {
+        fprintf(stderr, "[UI-WARN] Box::_allocate_region: negative extra_main_space (%d). Clamping to 0.\n", extra_main_space);
+        extra_main_space = 0;
+    }
 
     // main axis offset
     int mo;
@@ -663,21 +680,27 @@ void Text::set_highlight_pattern(string pattern, bool line)
 
 void Text::wrap_text_to_size(int width, int height)
 {
-    // don't recalculate if the previous calculation imposed no constraints
-    // on the text, and the new calculation would be the same or greater in
-    // size. This can happen through a sequence of _get_preferred_size calls
-    // for example.
-    if (m_wrapped_size.is_valid())
+    if (width == 0)
     {
-        const bool cached_width_max = m_wrapped_sizereq.width <= 0
-                        || m_wrapped_sizereq.width > m_wrapped_size.width;
-        const bool cached_height_max = m_wrapped_sizereq.height <= 0
-                        || m_wrapped_sizereq.height > m_wrapped_size.height;
-        if ((width == m_wrapped_size.width || cached_width_max && (width <= 0 || width >= m_wrapped_size.width))
-            && (height == m_wrapped_size.height || cached_height_max && (height <= 0 || height >= m_wrapped_size.height)))
-        {
-            return;
-        }
+#ifdef USE_TILE_LOCAL
+        m_text_wrapped = formatted_string();
+        m_brkpts.clear();
+#else
+        m_wrapped_lines.clear();
+#endif
+        m_wrapped_size = Size(0, 0);
+        m_wrapped_sizereq = Size(width, height);
+        return;
+    }
+
+    // A short last line does not mean the original text was unconstrained.
+    // Reusing that result at a new width/height can keep old clipping after
+    // a resize or a menu switch. Only identical requests can reuse it.
+    if (m_wrapped_size.is_valid()
+        && m_wrapped_sizereq.width == width
+        && m_wrapped_sizereq.height == height)
+    {
+        return;
     }
 
     m_wrapped_sizereq = Size(width, height);
@@ -714,16 +737,9 @@ void Text::wrap_text_to_size(int width, int height)
 #else
     m_wrapped_lines.clear();
     formatted_string::parse_string_to_multiple(m_text.to_colour_string(), m_wrapped_lines, width);
-    // add ellipsis to last line of text if necessary
+    // Keep every available column on the final visible line.
     if (height < (int)m_wrapped_lines.size())
-    {
-        auto& last_line = m_wrapped_lines[height-1], next_line = m_wrapped_lines[height];
-        last_line += " ";
-        last_line += next_line;
-        last_line = last_line.chop(width-2);
-        last_line += "..";
         m_wrapped_lines.resize(height);
-    }
     if (m_wrapped_lines.empty())
         m_wrapped_lines.emplace_back("");
 
@@ -761,7 +777,7 @@ void Text::_render()
     if (region.width <= 0 || region.height <= 0)
         return;
 
-    wrap_text_to_size(m_region.width, m_region.height);
+    wrap_text_to_size(m_region.height > 0 ? m_region.width : 0, m_region.height);
 
 #ifdef USE_TILE_LOCAL
     const int dev_line_height = m_font->char_height(false);
@@ -1013,7 +1029,7 @@ SizeReq Text::_get_preferred_size(Direction dim, int prosp_width)
     if (!dim)
     {
         int w = m_font->string_width(m_text);
-        // XXX: should be width of '..', unless string itself is shorter than '..'
+        // XXX: should be width of the shortest visible truncated output.
         static constexpr int min_ellipsized_width = 0;
         static constexpr int min_wrapped_width = 0; // XXX: should be width of longest word
         return { ellipsize ? min_ellipsized_width : wrap_text ? min_wrapped_width : w, w };
@@ -1022,7 +1038,8 @@ SizeReq Text::_get_preferred_size(Direction dim, int prosp_width)
     {
         wrap_text_to_size(prosp_width, 0);
         int height = m_font->string_height(m_text_wrapped);
-        return { ellipsize ? (int)m_font->char_height() : height, height };
+        const int min_height = ellipsize ? (int)m_font->char_height() : height;
+        return { min_height, max(height, min_height) };
     }
 #else
     if (!dim)
@@ -1035,7 +1052,7 @@ SizeReq Text::_get_preferred_size(Direction dim, int prosp_width)
         }
         w = max(w, line_w);
 
-        // XXX: should be width of '..', unless string itself is shorter than '..'
+        // XXX: should be width of the shortest visible truncated output.
         static constexpr int min_ellipsized_width = 0;
         static constexpr int min_wrapped_width = 0; // XXX: should be char width of longest word in text
         return { ellipsize ? min_ellipsized_width : wrap_text ? min_wrapped_width : w, w };
@@ -1044,14 +1061,15 @@ SizeReq Text::_get_preferred_size(Direction dim, int prosp_width)
     {
         wrap_text_to_size(prosp_width, 0);
         int height = m_wrapped_lines.size();
-        return { ellipsize ? 1 : height, height };
+        const int min_height = ellipsize ? 1 : height;
+        return { min_height, max(height, min_height) };
     }
 #endif
 }
 
 void Text::_allocate_region()
 {
-    wrap_text_to_size(m_region.width, m_region.height);
+    wrap_text_to_size(m_region.height > 0 ? m_region.width : 0, m_region.height);
 }
 
 #ifndef USE_TILE_LOCAL
@@ -1429,7 +1447,17 @@ void Grid::layout_track(Direction dim, SizeReq sr, int size)
     auto& infos = dim ? m_row_info : m_col_info;
 
     int extra = size - sr.min;
-    ASSERT(extra >= 0);
+
+    if (extra < 0)
+    {
+        vector<int> minima;
+        for (const auto& info : infos)
+            minima.push_back(info.sr.min);
+        const auto sizes = shrink_to_fit(minima, size);
+        for (size_t i = 0; i < infos.size(); ++i)
+            infos[i].size = sizes[i];
+        return;
+    }
 
     for (size_t i = 0; i < infos.size(); ++i)
         infos[i].size = infos[i].sr.min;
@@ -1595,11 +1623,11 @@ bool Scroller::on_event(const Event& event)
         // TODO: use CMD_MENU bindings here?
         switch (key)
         {
-            case ' ': case '+': case CK_PGDN: case '>': case '\'':
+            case ' ': case '+': case CK_PGDN: case '>': case '\'': case CK_F8:
                 delta = m_region.height;
                 break;
 
-            case '-': case CK_PGUP: case '<': case ';':
+            case '-': case CK_PGUP: case '<': case ';': case CK_F2:
                 delta = -m_region.height;
                 break;
 
@@ -1707,10 +1735,17 @@ void Popup::_allocate_region()
     region.width -= 2*pad;
     region.height -= 2*pad + m_depth*m_depth_indent*(!m_centred);
 
+    // Never let a child's minimum size push the popup off the screen: on
+    // phones the available area can be narrower than the child's own idea of
+    // its minimum, and the popup used to be laid out wider than the window,
+    // silently clipping its right hand side. Give the child what is actually
+    // available and let it cope (containers shrink their contents).
     SizeReq hsr = m_child->get_preferred_size(HORZ, -1);
-    region.width = max(hsr.min, min(region.width, hsr.nat));
+    region.width = max(min(hsr.min, region.width),
+                       min(region.width, hsr.nat));
     SizeReq vsr = m_child->get_preferred_size(VERT, region.width);
-    region.height = max(vsr.min, min(region.height, vsr.nat));
+    region.height = max(min(vsr.min, region.height),
+                        min(region.height, vsr.nat));
 
     region.x += pad + (m_region.width-2*pad-region.width)/2;
     region.y += pad + (m_centred ? (m_region.height-2*pad-region.height)/2
@@ -1730,9 +1765,11 @@ void Popup::_allocate_region()
             VColour(4, 2, 4));
 #else
     SizeReq hsr = m_child->get_preferred_size(HORZ, -1);
-    region.width = max(hsr.min, min(region.width, hsr.nat));
+    region.width = max(min(hsr.min, region.width),
+                       min(region.width, hsr.nat));
     SizeReq vsr = m_child->get_preferred_size(VERT, region.width);
-    region.height = max(vsr.min, min(region.height, vsr.nat));
+    region.height = max(min(vsr.min, region.height),
+                        min(region.height, vsr.nat));
 #endif
     m_child->allocate_region(region);
 }
@@ -3448,6 +3485,7 @@ progress_popup::progress_popup(string title, int width)
     formatted_string bar_string = get_progress_string(bar_width);
     progress_bar = make_shared<Text>(bar_string);
     auto title_text = make_shared<Text>(title);
+    ui::narrow::fit_lines(*title_text, 2);
     status_text = make_shared<Text>("");
     container->add_child(title_text);
     container->add_child(progress_bar);

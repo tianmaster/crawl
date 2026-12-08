@@ -12,6 +12,8 @@
 
 #include "AppHdr.h"
 
+#include "ui-narrow.h"
+
 #include "hiscores.h"
 
 #include <algorithm>
@@ -429,6 +431,7 @@ UIHiscoresMenu::UIHiscoresMenu()
 
     auto title = make_shared<Text>(formatted_string(
                 CRAWL ": High Scores", YELLOW));
+    ui::narrow::fit_lines(*title, 2);
     title->set_margin_for_sdl(0, 0, 0, 16);
     title_hbox->add_child(std::move(title));
 

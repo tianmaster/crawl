@@ -1,5 +1,7 @@
 #include "AppHdr.h"
 
+#include "ui-narrow.h"
+
 #ifdef USE_TILE_LOCAL
 
 #include "tilereg-doll.h"
@@ -392,6 +394,7 @@ void DollEditRegion::run()
     auto vbox = make_shared<Box>(Widget::VERT);
     vbox->set_cross_alignment(Widget::CENTER);
     auto title = make_shared<Text>(formatted_string("Doll Editor", YELLOW));
+    ui::narrow::fit_lines(*title, 2);
     title->set_margin_for_sdl(0, 0, 20, 0);
     vbox->add_child(std::move(title));
     vbox->add_child(doll_ui);

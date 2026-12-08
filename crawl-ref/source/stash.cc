@@ -53,6 +53,7 @@
 // Global
 StashTracker StashTrack;
 
+
 string userdef_annotate_item(const char *s, const item_def *item)
 {
     lua_stack_cleaner cleaner(clua);
@@ -1636,8 +1637,12 @@ class StashSearchMenu : public Menu
 {
 public:
     StashSearchMenu(const char* sort_style_,const char* filtered_)
+        // MF_NO_WRAP_ROWS: one line per entry. Wrapping a long stash entry
+        // onto a second line halves the number of results that fit on screen,
+        // which is a bad trade on a phone; the menu clips the text instead
+        // (with ".." to mark the cut).
         : Menu(MF_SINGLESELECT | MF_ALLOW_FORMATTING | MF_ARROWS_SELECT
-            | MF_INIT_HOVER),
+            | MF_INIT_HOVER | MF_NO_WRAP_ROWS),
           request_toggle_sort_method(false),
           request_toggle_filter_useless(false),
           sort_style(sort_style_),
@@ -1874,7 +1879,7 @@ bool StashTracker::display_search_results(
             initial_snap = static_cast<int>(stashmenu.item_count());
         }
 
-        if (!res.in_inventory)
+        if (!res.in_inventory && !crawl_state.game_is_descent())
         {
             if (const uint8_t waypoint = travel_cache.is_waypoint(res.pos))
                 matchtitle << "(" << waypoint << ") ";
@@ -1910,6 +1915,9 @@ bool StashTracker::display_search_results(
                 colour = itemcol;
         }
 
+        // Long entries are clipped to the column width when the menu draws
+        // them (see MF_NO_WRAP_ROWS above); there is no need to guess at the
+        // available width here.
         StashMenuEntry *me = new StashMenuEntry(matchtitle.str(), MEL_ITEM,
                                             colour, 1, (int) hotkey, here);
         me->data = &res;

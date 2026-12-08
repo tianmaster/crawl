@@ -5,6 +5,8 @@
 
 #include "AppHdr.h"
 
+#include "ui-narrow.h"
+
 #include "end.h"
 
 #include <cerrno>
@@ -353,7 +355,9 @@ NORETURN void end_game(scorefile_entry &se)
     title_hbox->add_child(std::move(tile));
 #endif
     string goodbye_title = make_stringf("Goodbye, %s.", you.your_name.c_str());
-    title_hbox->add_child(make_shared<Text>(goodbye_title));
+    auto title = make_shared<Text>(goodbye_title);
+    ui::narrow::fit_lines(*title, 2);
+    title_hbox->add_child(title);
     title_hbox->set_cross_alignment(Widget::CENTER);
     title_hbox->set_margin_for_sdl(0, 0, 20, 0);
     title_hbox->set_margin_for_crt(0, 0, 1, 0);

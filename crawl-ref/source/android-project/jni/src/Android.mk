@@ -326,6 +326,7 @@ LOCAL_SRC_FILES := $(SDL_PATH)/src/main/android/SDL_android_main.c \
     $(CRAWL_PATH)/tilesdl.cc \
     $(CRAWL_PATH)/tiletex.cc \
     $(CRAWL_PATH)/ui.cc \
+    $(CRAWL_PATH)/ui-narrow.cc \
     $(CRAWL_PATH)/windowmanager-sdl.cc \
     $(CRAWL_PATH)/glwrapper-ogl.cc \
     $(CRAWL_PATH)/fontwrapper-ft.cc \

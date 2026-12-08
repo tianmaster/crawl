@@ -41,6 +41,7 @@
 #include "stringutil.h"
 #include "tilepick.h"
 #include "transform.h"
+#include "ui-narrow.h"
 #include "unicode.h"
 
 #define RANDART_BOOK_TYPE_KEY  "randart_book_type"
@@ -894,9 +895,12 @@ public:
         }
 
 #ifdef USE_TILE_LOCAL
-        FontWrapper *font = tiles.get_crt_font();
-        int title_width = font->string_width(calc_title());
-        m_ui.vbox->min_size().width = 38 + title_width + 10;
+        // Wide enough for the title (38px margin + 10px padding), but never
+        // wider than the screen: on a phone the title gets cut instead of the
+        // whole window running off the right edge.
+        const int title_width = tiles.get_crt_font()->string_width(calc_title());
+        m_ui.vbox->min_size().width = min(title_width + 48,
+                                          ui::narrow::popup_width(0));
 #endif
         m_ui.scroller->expand_v = true; // TODO: doesn't work on webtiles
 

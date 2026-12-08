@@ -572,75 +572,131 @@ static int _find_newline(const char *s)
     return nl ? nl-s : INT_MAX;
 }
 
+// Characters that make a good break point even without a preceding space.
+// Skill and spell names are frequently written as "Foo/Bar", and keeping the
+// slash at the end of the line reads much better than splitting the word.
+static bool _is_wrap_delimiter(char ch)
+{
+    return ch == '/';
+}
+
+// Index (relative to `line`) of the last break point at or before `fit`.
+// Returns -1 when the line has no usable break point, i.e. the overflow is in
+// the middle of a single very long word.
+static int _find_break_at(const char *line, int fit, int *next_offset)
+{
+    if (fit <= 0)
+        return -1;
+
+    if (line[fit] == ' ')
+    {
+        *next_offset = fit + 1;
+        return fit;
+    }
+
+    // prev_glyph()/next_glyph() predate const-correctness, so they take a
+    // non-const string; this function never writes through them.
+    char *start = const_cast<char *>(line);
+    for (char *search = prev_glyph(start + fit, start);
+         search >= start; search = prev_glyph(search, start))
+    {
+        if (*search == ' ')
+        {
+            *next_offset = (search - start) + 1;
+            return search - start;
+        }
+        if (_is_wrap_delimiter(*search))
+        {
+            *next_offset = next_glyph(search) - start;
+            return *next_offset;
+        }
+        if (search == start)
+            break;
+    }
+
+    return -1;
+}
+
+/**
+ * Wrap @p str to fit in @p max_str_width (logical units, i.e. the same units
+ * as FontWrapper::char_width()) and @p max_str_height.
+ *
+ * Text that does not fit in the available number of lines is cut. Cells
+ * at the end of a line are preferred as break points, then '/' delimiters, and
+ * only then is a word cut in half -- except on the last line, where the text
+ * is cut mid-word if that shows more of it.
+ */
 formatted_string FTFontWrapper::split(const formatted_string &str,
                                       unsigned int max_str_width,
                                       unsigned int max_str_height)
 {
-    int max_lines = display_density.logical_to_device(max_str_height)
-                                                        / char_height(false);
+    if (max_str_width == 0 || max_str_height == 0)
+        return formatted_string();
+
+    // UINT_MAX is used for unconstrained measurement. Converting it to
+    // signed device coordinates first overflows and can erase entire rows.
+    const int max_lines = min((unsigned int)INT_MAX,
+                             max_str_height / max(1u, char_height()));
 
     if (max_lines < 1)
         return formatted_string();
 
-    formatted_string ret;
-    ret += str;
-
     string base = str.tostring();
-    int num_lines = 0;
+    const int len = (int)base.size();
+    formatted_string ret;
 
-    char *line = &base[0];
-    while (true)
+    int line_start = 0;
+    for (int line_no = 0; line_no < max_lines && line_start < len; ++line_no)
     {
-        int nl = _find_newline(line);
-        int line_end = find_index_before_width(line, max_str_width);
-        if (line_end == INT_MAX && nl == INT_MAX)
+        const char *line = base.c_str() + line_start;
+        const int nl = _find_newline(line);
+        const int fit = find_index_before_width(line, max_str_width);
+
+        // An embedded newline comes before the point where we'd have to cut:
+        // emit the line as-is and continue with the rest.
+        if (nl < fit)
+        {
+            ret += str.substr_bytes(line_start, nl);
+            if (line_no + 1 < max_lines)
+                ret += "\n";
+            line_start += nl + 1;
+            continue;
+        }
+
+        // Everything that is left fits.
+        if (fit == INT_MAX)
+        {
+            ret += str.substr_bytes(line_start, len - line_start);
+            break;
+        }
+
+        // Nothing at all fits (the area is narrower than one glyph); there is
+        // no sensible way to render the rest.
+        if (fit <= 0)
             break;
 
-        int space_idx = 0;
-        if (nl < line_end)
-            space_idx = nl;
-        else
-        {
-            space_idx = -1;
-            for (char *search = &line[line_end];
-                 search > line;
-                 search = prev_glyph(search, line))
-            {
-                if (*search == ' ')
-                {
-                    space_idx = search - line;
-                    break;
-                }
-            }
-        }
+        int next_offset = -1;
+        int break_len = _find_break_at(line, fit, &next_offset);
 
-        if (++num_lines >= max_lines || space_idx == -1)
+        if (line_no + 1 < max_lines)
         {
-            line_end = min(line_end, nl);
-            int ellipses;
-            if (space_idx != -1 && space_idx - line_end > 2)
-                ellipses = space_idx;
-            else
+            if (break_len <= 0)
             {
-                ellipses = line_end;
-                for (unsigned i = 0; i < strlen(".."); i++)
-                {
-                    char *prev = prev_glyph(&line[ellipses], line);
-                    ellipses = (prev ? prev : line) - line;
-                }
+                // A single long word: cut it and carry on with the rest.
+                break_len = fit;
+                next_offset = fit;
             }
 
-            ret = ret.chop_bytes(&line[ellipses] - &base[0]);
-            ret += "..";
-            return ret;
-        }
-        else if (space_idx != nl)
-        {
-            line[space_idx] = '\n';
-            ret[&line[space_idx] - &base[0]] = '\n';
+            ret += str.substr_bytes(line_start, break_len);
+            ret += "\n";
+            line_start += next_offset;
+            continue;
         }
 
-        line = &line[space_idx+1];
+        // Fill the final line, including partial words. An overflow marker
+        // would consume most of a narrow label's remaining space.
+        ret += str.substr_bytes(line_start, fit);
+        return ret;
     }
 
     return ret;

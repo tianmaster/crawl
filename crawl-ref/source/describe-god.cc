@@ -35,6 +35,7 @@
 #include "tag-version.h"
 #include "terrain.h"
 #include "tilepick.h"
+#include "ui-narrow.h"
 #include "unicode.h"
 #include "xom.h"
 
@@ -1044,6 +1045,7 @@ static void build_partial_god_ui(god_type which_god, shared_ptr<ui::Popup>& popu
 
     auto vbox = make_shared<Box>(Widget::VERT);
     vbox->set_cross_alignment(Widget::STRETCH);
+    vbox->max_size().width = ui::narrow::popup_width(0);
     auto title_hbox = make_shared<Box>(Widget::HORZ);
 
 #ifdef USE_TILE
@@ -1054,6 +1056,7 @@ static void build_partial_god_ui(god_type which_god, shared_ptr<ui::Popup>& popu
 #endif
 
     auto title = make_shared<Text>(topline.trim());
+    ui::narrow::fit_lines(*title, 2);
     title->set_margin_for_sdl(0, 0, 0, 16);
     title_hbox->add_child(std::move(title));
 
@@ -1102,18 +1105,20 @@ static void build_partial_god_ui(god_type which_god, shared_ptr<ui::Popup>& popu
         scroller->set_child(text);
         desc_sw->add_child(std::move(scroller));
 
-        more_sw->add_child(make_shared<Text>(
-                formatted_string::parse_string(mores[mores_index][i])));
+        auto more = make_shared<Text>(
+            formatted_string::parse_string(mores[mores_index][i]));
+        ui::narrow::fit_lines(*more, 2);
+        more_sw->add_child(std::move(more));
     }
 
     desc_sw->set_margin_for_sdl(20, 0);
     desc_sw->set_margin_for_crt(1, 0);
     desc_sw->expand_h = false;
-#ifdef USE_TILE_LOCAL
-    desc_sw->max_size().width = tiles.get_crt_font()->char_width()*80;
-#endif
+    desc_sw->max_size().width = ui::narrow::popup_width(0);
     vbox->add_child(desc_sw);
 
+    more_sw->align_x = Widget::STRETCH;
+    more_sw->max_size().width = ui::narrow::popup_width(0);
     vbox->add_child(more_sw);
 
     popup = make_shared<ui::Popup>(vbox);
@@ -1237,6 +1242,7 @@ bool describe_god_with_join(god_type which_god)
         if (!service_fee.empty())
             text += service_fee;
         label->set_text(text);
+        ui::narrow::fit_lines(*label, 2);
     }
 
     // States for the state machine
@@ -1254,10 +1260,17 @@ bool describe_god_with_join(god_type which_god)
                 god_name(you.religion).c_str());
     formatted_string prompt_fs(abandon_prompt, channel_to_colour(MSGCH_PROMPT));
 
-    more_sw->add_child(make_shared<Text>(prompt_fs));
+    auto prompt = make_shared<Text>(prompt_fs);
+    prompt->set_wrap_text(true);
+    more_sw->add_child(std::move(prompt));
 
     prompt_fs.cprintf(" [Y]es or [n]o only, please.");
-    more_sw->add_child(make_shared<Text>(prompt_fs));
+    auto prompt_only_yesno = make_shared<Text>(prompt_fs);
+    prompt_only_yesno->set_wrap_text(true);
+    more_sw->add_child(std::move(prompt_only_yesno));
+
+    more_sw->align_x = Widget::STRETCH;
+    more_sw->max_size().width = ui::narrow::popup_width(0);
 
     join_step_type step = SHOW;
     bool yesno_only = false;

@@ -5,6 +5,8 @@
 
 #include "AppHdr.h"
 
+#include "ui-narrow.h"
+
 #include "scroller.h"
 #include "stringutil.h"
 
@@ -68,6 +70,7 @@ int formatted_scroller::show()
     {
         shared_ptr<Text> title = make_shared<Text>();
         title->set_text(m_title);
+        ui::narrow::fit_lines(*title, 2);
         title->set_margin_for_crt(0, 0, 1, 0);
         title->set_margin_for_sdl(0, 0, 20, 0);
         auto title_hbox = make_shared<Box>(Widget::HORZ);
@@ -100,6 +103,7 @@ int formatted_scroller::show()
         shared_ptr<Text> more = make_shared<Text>();
         more = make_shared<Text>();
         more->set_text(m_more);
+        ui::narrow::fit_lines(*more, 2);
         more->set_margin_for_crt(1, 0, 0, 0);
         more->set_margin_for_sdl(20, 0, 0, 0);
         vbox->add_child(std::move(more));

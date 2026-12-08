@@ -252,6 +252,7 @@ traps.o \
 travel.o \
 tutorial.o \
 ui.o \
+ui-narrow.o \
 uncancel.o \
 unicode.o \
 view.o \
