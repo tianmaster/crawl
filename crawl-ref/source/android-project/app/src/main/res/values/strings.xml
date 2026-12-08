@@ -29,6 +29,7 @@
     <string name="delete_error">Error deleting file</string>
     <string name="virtual_keyboard">Virtual keyboard</string>
     <string name="extra_keyboard">Extra directional pad</string>
+    <string name="extra_keyboard_layout">Extra keyboard layout</string>
     <string name="keyboard_size">Keyboard size</string>
     <string name="full_screen">Full screen</string>
     <string name="mods_hint">Here you can override game data resources.
@@ -54,5 +55,9 @@
         <item>Top right</item>
         <item>Bottom left</item>
         <item>Bottom right</item>
+    </string-array>
+    <string-array name="extra_keyboard_layout_options">
+        <item>Numeric pad</item>
+        <item>Sidebar</item>
     </string-array>
 </resources>

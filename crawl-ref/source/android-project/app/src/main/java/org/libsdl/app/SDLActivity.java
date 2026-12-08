@@ -32,7 +32,9 @@ import androidx.appcompat.app.AppCompatActivity;
 
 // CRAWL HACK: Custom keyboard
 import org.develz.crawl.DCSSKeyboard;
+import org.develz.crawl.DCSSKeyboardBase;
 import org.develz.crawl.DCSSKeyboardExtra;
+import org.develz.crawl.DCSSKeyboardSidebar;
 import org.develz.crawl.R;
 
 
@@ -66,9 +68,10 @@ public class SDLActivity extends AppCompatActivity {
     protected static SDLActivity mSingleton;
     protected static SDLSurface mSurface;
     protected static DCSSKeyboard mKeyboard;
-    protected static DCSSKeyboardExtra mKeyboardExtra;
+    protected static DCSSKeyboardBase mKeyboardExtra;
     protected static int keyboardOption;
     protected static int extraKeyboardOption;
+    protected static int extraKeyboardLayoutOption;
     protected static int keyboardSize;
     protected static boolean fullScreen;
     protected static View mTextEdit;
@@ -229,10 +232,12 @@ public class SDLActivity extends AppCompatActivity {
 
         // CRAWL HACK: Custom keyboard (START)
         Intent intent = getIntent();
-        keyboardOption = intent.getIntExtra("keyboard", 0);
+    keyboardOption = intent.getIntExtra("keyboard", 0);
         Log.i(TAG, "Keyboard option: " + keyboardOption);
         extraKeyboardOption = intent.getIntExtra("extra_keyboard", 0);
         Log.i(TAG, "Extra keyboard option: " + extraKeyboardOption);
+    extraKeyboardLayoutOption = intent.getIntExtra("extra_keyboard_layout", 0);
+    Log.i(TAG, "Extra keyboard layout: " + extraKeyboardLayoutOption);
         keyboardSize = intent.getIntExtra("keyboard_size", 0);
         Log.i(TAG, "Extra keyboard option: " + keyboardSize);
         fullScreen = intent.getBooleanExtra("full_screen", false);
@@ -245,8 +250,13 @@ public class SDLActivity extends AppCompatActivity {
         mKeyboard = new DCSSKeyboard(this);
         mKeyboard.setVisibility(View.INVISIBLE);
         mKeyboard.initKeyboard(keyboardOption, keyboardSize);
-        mKeyboardExtra = new DCSSKeyboardExtra(this);
+        if (extraKeyboardLayoutOption == 1) {
+            mKeyboardExtra = new DCSSKeyboardSidebar(this);
+        } else {
+            mKeyboardExtra = new DCSSKeyboardExtra(this);
+        }
         mKeyboardExtra.setVisibility(View.INVISIBLE);
+        mKeyboardExtra.initSDL(this);
         mKeyboardExtra.initKeyboard(extraKeyboardOption, keyboardSize);
 
         // Add the SDLSurface to the main layout aligned top
@@ -254,7 +264,7 @@ public class SDLActivity extends AppCompatActivity {
                 RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT);
         sdlLParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         mSurface.setLayoutParams(sdlLParams);
-        mLayout.addView(mSurface);
+    mLayout.addView(mSurface);
 
         // Main keyboard at the bottom and extra keyboard at the top
         keyboardsLayout = new LinearLayout(this);
@@ -618,7 +628,7 @@ public class SDLActivity extends AppCompatActivity {
                     } else {
                         mKeyboard.setVisibility(View.GONE);
                     }
-                    if (mScreenKeyboardShown && extraKeyboardOption > 0) {
+                    if (extraKeyboardOption > 0) {
                         mKeyboardExtra.setVisibility(View.VISIBLE);
                     } else {
                         mKeyboardExtra.setVisibility(View.GONE);

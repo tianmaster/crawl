@@ -29,6 +29,10 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
 
     private static final String INIT_FILE = "/init.txt";
 
+    private static final int DEFAULT_KEYBOARD = 0;
+    private static final int DEFAULT_EXTRA_LAYOUT = 0;
+    private static final boolean DEFAULT_FULL_SCREEN = true;
+
     // Crawl's init file
     private File initFile;
 
@@ -40,6 +44,9 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
 
     // Extra keyboard options
     private int extraKeyboardOption;
+
+    // Extra keyboard layout
+    private int extraKeyboardLayoutOption;
 
     // Keyboard size input
     EditText ksizeEditText;
@@ -79,8 +86,9 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
 
         preferences = getPreferences(Context.MODE_PRIVATE);
         keyboardOption = preferences.getInt("keyboard", defaultKeyboard);
-        extraKeyboardOption = preferences.getInt("extra_keyboard", 0);
-        fullScreen = preferences.getBoolean("full_screen", true);
+        extraKeyboardOption = preferences.getInt("extra_keyboard", DEFAULT_KEYBOARD);
+        extraKeyboardLayoutOption = preferences.getInt("extra_keyboard_layout", DEFAULT_EXTRA_LAYOUT);
+        fullScreen = preferences.getBoolean("full_screen", DEFAULT_FULL_SCREEN);
 
         // Density is the relationship between px and dp
         density = getResources().getDisplayMetrics().density;
@@ -105,6 +113,14 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         extraKeyboardSpinner.setAdapter(extraArrayAdapter);
         extraKeyboardSpinner.setOnItemSelectedListener(this);
         extraKeyboardSpinner.setSelection(extraKeyboardOption);
+
+    Spinner extraKeyboardLayoutSpinner = findViewById(R.id.extraKeyboardLayoutSpinner);
+    ArrayAdapter<CharSequence> extraLayoutAdapter = ArrayAdapter.createFromResource(
+        this, R.array.extra_keyboard_layout_options, android.R.layout.simple_spinner_item);
+    extraLayoutAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+    extraKeyboardLayoutSpinner.setAdapter(extraLayoutAdapter);
+    extraKeyboardLayoutSpinner.setOnItemSelectedListener(this);
+    extraKeyboardLayoutSpinner.setSelection(extraKeyboardLayoutOption);
 
         // Keyboard size input
         ksizeEditText = findViewById(R.id.keyboardSize);
@@ -141,6 +157,7 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         Intent intent = new Intent(getBaseContext(), DungeonCrawlStoneSoup.class);
         intent.putExtra("keyboard", keyboardOption);
         intent.putExtra("extra_keyboard", extraKeyboardOption);
+    intent.putExtra("extra_keyboard_layout", extraKeyboardLayoutOption);
         intent.putExtra("keyboard_size", Math.round(keyboardSizePx));
         intent.putExtra("full_screen", fullScreen);
         startActivity(intent);
@@ -186,6 +203,9 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         } else if (parent.getId() == R.id.extraKeyboardSpinner) {
             extraKeyboardOption = position;
             preferences.edit().putInt("extra_keyboard", position).apply();
+        } else if (parent.getId() == R.id.extraKeyboardLayoutSpinner) {
+            extraKeyboardLayoutOption = position;
+            preferences.edit().putInt("extra_keyboard_layout", position).apply();
         }
     }
 
@@ -215,8 +235,11 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
 
     @Override
     public void onCheckedChanged(CompoundButton compoundButton, boolean b) {
-        fullScreen = b;
-        preferences.edit().putBoolean("full_screen", fullScreen).apply();
+        int id = compoundButton.getId();
+        if (id == R.id.fullScreen) {
+            fullScreen = b;
+            preferences.edit().putBoolean("full_screen", fullScreen).apply();
+        }
     }
 
 }
