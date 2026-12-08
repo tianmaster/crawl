@@ -257,7 +257,9 @@ public class DCSSKeyboard extends DCSSKeyboardBase implements View.OnClickListen
     // Turn keyboard transparent
     private void transparentKeyboard() {
         RelativeLayout mainLayout = findViewById(R.id.main_layout);
-        mainLayout.setBackgroundColor(Color.TRANSPARENT);
+        if (mainLayout != null) {
+            mainLayout.setBackgroundColor(Color.TRANSPARENT);
+        }
         for (Button button : buttonList) {
             button.setBackgroundResource(R.drawable.transparent_button);
         }

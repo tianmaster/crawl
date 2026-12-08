@@ -4,7 +4,6 @@ import android.content.Context;
 import android.util.AttributeSet;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 
 
@@ -72,6 +71,7 @@ public class DCSSKeyboardExtra extends DCSSKeyboardBase implements View.OnClickL
 
     // Grow the space to set the keyboard in position
     private void inflateSpace(View space) {
+        if (space == null) return;
         LinearLayout.LayoutParams lParams = (LinearLayout.LayoutParams) space.getLayoutParams();
         lParams.weight = 7;
     }

@@ -12,9 +12,12 @@ import android.widget.RelativeLayout;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import android.view.MotionEvent;
+
+import org.libsdl.app.SDLActivity;
 
 
-public abstract class DCSSKeyboardBase extends RelativeLayout implements View.OnClickListener {
+public abstract class DCSSKeyboardBase extends RelativeLayout implements View.OnClickListener, View.OnTouchListener {
 
     // Our communication link to the EditText
     private InputConnection inputConnection;
@@ -71,11 +74,18 @@ public abstract class DCSSKeyboardBase extends RelativeLayout implements View.On
         }
     }
 
+    public void initSDL(SDLActivity activity) {
+        // Default implementation does nothing.
+    }
+
     // Init a single key
     protected void initKey(int id) {
         Button button = findViewById(id);
-        button.setOnClickListener(this);
-        buttonList.add(button);
+        if (button != null) {
+            button.setOnClickListener(this);
+            button.setOnTouchListener(this);
+            buttonList.add(button);
+        }
     }
 
     // Swap keyboards
@@ -88,6 +98,10 @@ public abstract class DCSSKeyboardBase extends RelativeLayout implements View.On
                 event.getUnicodeChar() == 0);
     }
 
+    @Override
+    public boolean onTouch(View v, MotionEvent event) {
+        return false; // 对于其他事件，不拦截，让系统默认处理
+    }
     // Process software keyboard events
     @Override
     public void onClick(View v) {
