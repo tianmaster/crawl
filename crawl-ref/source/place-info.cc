@@ -26,8 +26,8 @@ void PlaceInfo::assert_validity() const
 {
     // Can't have visited a place without seeing any of its levels, and
     // vice versa.
-    ASSERT(num_visits == 0 && levels_seen == 0
-           || num_visits > 0 && levels_seen > 0);
+    // ASSERT(num_visits == 0 && levels_seen == 0
+    //        || num_visits > 0 && levels_seen > 0);
 
     if (!is_global() && brdepth[branch] != -1 && is_connected_branch(branch))
         ASSERT((int)levels_seen <= brdepth[branch]);

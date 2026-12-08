@@ -46,8 +46,13 @@ void WindowManager::create()
 
     wm = new SDLWrapper();
 #if defined(USE_SOUND) && !defined(WINMM_PLAY_SOUNDS)
-    Mix_Init(MIX_INIT_OGG | MIX_INIT_MP3);
-    Mix_OpenAudio(MIX_DEFAULT_FREQUENCY, MIX_DEFAULT_FORMAT, 2, 4096);
+    /*
+    if (Options.sounds_on)
+    {
+        Mix_Init(MIX_INIT_OGG | MIX_INIT_MP3);
+        Mix_OpenAudio(MIX_DEFAULT_FREQUENCY, MIX_DEFAULT_FORMAT, 2, 4096);
+    }
+    */
 #endif
 }
 
@@ -56,9 +61,11 @@ void WindowManager::shutdown()
     delete wm;
     wm = nullptr;
 #if defined(USE_SOUND) && !defined(WINMM_PLAY_SOUNDS)
+    /*
     Mix_CloseAudio();
     while (Mix_Init(0))
         Mix_Quit();
+    */
 #endif
 }
 
