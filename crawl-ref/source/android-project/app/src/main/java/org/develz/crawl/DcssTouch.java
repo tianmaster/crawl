@@ -13,11 +13,15 @@ import org.libsdl.app.SDLActivity;
 public final class DcssTouch {
     public static final String WHEEL = "touch_wheel";
     public static final String BAR = "touch_quick_bar";
+    public static final String WHEEL_SIZE = "touch_wheel_size";
+    public static final String BAR_SIZE = "touch_bar_size";
+    public static final int DEFAULT_ICON_SIZE = 100;
+    public static final int DEFAULT_WHEEL_SIZE = 150;
     public static final String SLOTS = "touch_wheel_slots";
     public static final String DEFAULT_SLOTS = "03169572";
 
     // Shared with tiles_mobile.cc.
-    private static final int PLAYFIELD = 0, PLAYER = 1, QUICK_BAR = 2, KEYS = 3;
+    private static final int PLAYFIELD = 0, PLAYER = 1, QUICK_BAR = 2, KEYS = 3, SKILLS = 4;
     private static final int START = 0, MOVE = 1, RELEASE = 2, CANCEL = 3;
     private static final int NO_DIRECTION = -1;
     private static final int REPEAT_DELAY_MS = 400, REPEAT_INTERVAL_MS = 110;
@@ -34,7 +38,7 @@ public final class DcssTouch {
     private boolean primaryMouse;
     private int surfaceWidth, surfaceHeight;
     private int owner, direction = NO_DIRECTION;
-    private float downX, downY, scrollY0, scrollY1;
+    private float downX, downY, skillScrollY, scrollY0, scrollY1;
 
     private final Runnable repeat = new Runnable() {
         @Override
@@ -56,7 +60,8 @@ public final class DcssTouch {
         edgeSize = 24 * density;
     }
 
-    public static native void configure(boolean wheel, boolean bar, String slots);
+    public static native void configure(boolean wheel, boolean bar, String slots,
+                                        int wheelSize, int barSize);
     private static native int zoneAt(float relativeX, float relativeY);
     private static native void postGesture(int phase, int owner, float relativeX, float relativeY);
 
@@ -117,11 +122,11 @@ public final class DcssTouch {
             cancel();
             active = true;
             downX = x;
-            downY = y;
+            downY = skillScrollY = y;
             surfaceWidth = width;
             surfaceHeight = height;
             owner = zoneAt(x, y, width, height);
-            keyboardEdge = owner == KEYS || (owner != PLAYER && y >= height - edgeSize);
+            keyboardEdge = owner == KEYS || (owner != PLAYER && owner != SKILLS && y >= height - edgeSize);
             if (owner == KEYS)
                 owner = QUICK_BAR;
             if (owner == QUICK_BAR) {
@@ -129,6 +134,8 @@ public final class DcssTouch {
                 post(START, x, y);
             } else if (owner == PLAYER) {
                 handler.postDelayed(holdWheel, ViewConfiguration.getLongPressTimeout());
+            } else if (owner == SKILLS) {
+                SDLActivity.onNativeMouse(0, MotionEvent.ACTION_MOVE, x, y);
             }
             break;
         case MotionEvent.ACTION_POINTER_DOWN:
@@ -182,6 +189,12 @@ public final class DcssTouch {
         float dy = y - downY;
         double distance = Math.hypot(dx, dy);
         moved |= distance > slop;
+        if (owner == SKILLS && moved) {
+            float delta = y - skillScrollY;
+            skillScrollY = y;
+            SDLActivity.onNativeMouse(0, MotionEvent.ACTION_SCROLL, 0, delta / (2 * slop));
+            return;
+        }
         if (owner == PLAYER && distance >= wheelDistance)
             openWheel();
         if (overlay) {

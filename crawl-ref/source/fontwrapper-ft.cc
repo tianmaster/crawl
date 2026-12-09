@@ -633,10 +633,12 @@ formatted_string FTFontWrapper::split(const formatted_string &str,
     if (max_str_width == 0 || max_str_height == 0)
         return formatted_string();
 
-    // UINT_MAX is used for unconstrained measurement. Converting it to
-    // signed device coordinates first overflows and can erase entire rows.
-    const int max_lines = min((unsigned int)INT_MAX,
-                             max_str_height / max(1u, char_height()));
+    // Count whole lines before rounding to logical pixels. The sum of
+    // individually rounded line heights can exceed the measured text block.
+    // Widen the conversion for unconstrained sizes such as UINT_MAX.
+    const uint64_t device_height = uint64_t(max_str_height)
+        * display_density.get_device() / display_density.get_logical();
+    const int max_lines = min<uint64_t>(INT_MAX, device_height / max(1, m_max_advance.y));
 
     if (max_lines < 1)
         return formatted_string();

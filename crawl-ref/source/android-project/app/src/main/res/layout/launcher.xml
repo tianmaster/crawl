@@ -182,12 +182,24 @@
                 android:layout_height="wrap_content"
                 android:text="@string/touch_wheel_slots" />
 
+
+            <Button
+                android:id="@+id/wheelIconSize"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/touchBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
                 android:text="@string/touch_quick_bar" />
+
+            <Button
+                android:id="@+id/barIconSize"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
 
             <TextView
                 android:layout_width="match_parent"

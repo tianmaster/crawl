@@ -245,7 +245,9 @@ public class SDLActivity extends AppCompatActivity {
         mLayout.setBackgroundColor(getResources().getColor(R.color.black));
         DcssTouch.configure(intent.getBooleanExtra(DcssTouch.WHEEL, true),
                 intent.getBooleanExtra(DcssTouch.BAR, true),
-                intent.getStringExtra(DcssTouch.SLOTS));
+                intent.getStringExtra(DcssTouch.SLOTS),
+                intent.getIntExtra(DcssTouch.WHEEL_SIZE, DcssTouch.DEFAULT_WHEEL_SIZE),
+                intent.getIntExtra(DcssTouch.BAR_SIZE, DcssTouch.DEFAULT_ICON_SIZE));
         mSurface = new SDLSurface(getApplication());
         mKeyboard = new DCSSKeyboard(this);
         mKeyboard.setVisibility(View.INVISIBLE);

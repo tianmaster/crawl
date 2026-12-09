@@ -434,8 +434,9 @@ static void _translate_wheel_event(const SDL_MouseWheelEvent &sdl_event,
     tile_event.event = wm_mouse_event::WHEEL;
     tile_event.button = (sdl_event.y < 0) ? wm_mouse_event::SCROLL_DOWN
                                           : wm_mouse_event::SCROLL_UP;
-    tile_event.px = display_density.apply_game_scale(sdl_event.x);
-    tile_event.py = display_density.apply_game_scale(sdl_event.y);
+    // Scroll deltas are wheel steps rather than window coordinates.
+    tile_event.px = sdl_event.x;
+    tile_event.py = sdl_event.y;
 }
 
 SDLWrapper::SDLWrapper():

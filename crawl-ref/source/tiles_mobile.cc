@@ -36,7 +36,7 @@ namespace
 {
 
 // These values match DcssTouch and the launcher's wheel action list.
-enum touch_zone { PLAYFIELD, PLAYER, QUICK_BAR, TOUCH_KEYS };
+enum touch_zone { PLAYFIELD, PLAYER, QUICK_BAR, TOUCH_KEYS, TOUCH_SKILLS };
 enum touch_phase { START, MOVE, RELEASE, CANCEL };
 const int event_tag = 0x4354;
 const int wheel_slots = 8;
@@ -70,7 +70,7 @@ const action choices[] = {
     { "Spells", CMD_CAST_SPELL, TILEG_CMD_CAST_SPELL, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Abilities", CMD_USE_ABILITY, TILEG_CMD_USE_ABILITY, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Items", CMD_DISPLAY_INVENTORY, TILEG_CMD_DISPLAY_INVENTORY, SPELL_NO_SPELL, NUM_ABILITIES },
-    { "Evoke", CMD_EVOKE, TILE_WAND_FLAME, SPELL_NO_SPELL, NUM_ABILITIES, -1, TEX_DEFAULT },
+    { "Evoke", CMD_EVOKE, TILEG_EVOCATIONS_ON, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Throw", CMD_FIRE_ITEM_NO_QUIVER, TILEG_CMD_AUTOFIGHT, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Rest", CMD_REST, 0, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Explore", CMD_EXPLORE, 0, SPELL_NO_SPELL, NUM_ABILITIES },
@@ -107,6 +107,9 @@ struct hit_regions
 
 std::mutex hit_lock;
 hit_regions published;
+int skill_x, skill_y, skill_w, skill_h;
+int wheel_icon_percent = 150, bar_icon_percent = 100;
+int icon_tile = 32;
 hit_regions regions;
 bool waiting = false;
 bool wheel_enabled = true, bar_enabled = true;
@@ -304,12 +307,12 @@ void draw_text(FontWrapper &font, const string &name, int x, int y, int w, int h
     font.render_string(tx, ty, label);
 }
 
-void draw_slot(const action &a, int x, int y, int pitch, bool hot)
+void draw_slot(const action &a, int x, int y, int pitch, int icon_size, bool hot)
 {
     if (a.cmd == CMD_NO_CMD)
         return;
     const tileidx_t tile = a.tile ? a.tile : tileidx_command(a.cmd);
-    const int size = max(1, pitch * 4 / 5);
+    const int size = max(1, min(pitch, icon_size));
     const int inset = (pitch - size) / 2;
     if (tile && tile != TILEG_TODO)
         draw_tile(tile, a.texture, x + inset, y + inset, size);
@@ -322,13 +325,14 @@ void draw_bar()
     const int visible = bar_visible();
     int x = regions.left;
     const int y = regions.top;
+    const int icon_size = min(bar_height - 4, icon_tile * bar_icon_percent / 100);
     for (int i = bar_offset; i < bar_offset + visible; ++i)
     {
-        draw_slot(bar[i], x, y, bar_height, gesture == QUICK_BAR && selected == i);
+        draw_slot(bar[i], x, y, bar_height, icon_size, gesture == QUICK_BAR && selected == i);
         x += bar_height;
     }
-    draw_slot(menu_action, x, y, bar_height, gesture == QUICK_BAR && selected == bar_menu);
-    draw_slot(choices[10], x + bar_height, y, bar_height,
+    draw_slot(menu_action, x, y, bar_height, icon_size, gesture == QUICK_BAR && selected == bar_menu);
+    draw_slot(choices[10], x + bar_height, y, bar_height, icon_size,
               gesture == QUICK_BAR && selected == bar_keyboard);
 
     // A short mark on each end shows which direction still has hidden items.
@@ -350,7 +354,7 @@ void draw_wheel(FontWrapper &font)
         const int x = center_x + lround(cos(angle) * radius);
         const int y = center_y + lround(sin(angle) * radius);
         draw_slot(choices[bindings[i]], x - slot_size / 2, y - slot_size / 2,
-                  slot_size, selected == i);
+                  slot_size, slot_size, selected == i);
     }
     const string label = selected < 0 ? "Slide to choose"
                                      : choices[bindings[selected]].name;
@@ -361,10 +365,13 @@ void draw_wheel(FontWrapper &font)
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_develz_crawl_DcssTouch_configure(JNIEnv *env, jclass, jboolean wheel,
-                                        jboolean quick_bar, jstring slots)
+                                        jboolean quick_bar, jstring slots,
+                                        jint wheel_size, jint bar_size)
 {
     wheel_enabled = wheel;
     bar_enabled = quick_bar;
+    wheel_icon_percent = max(75, min(200, (int)wheel_size));
+    bar_icon_percent = max(75, min(200, (int)bar_size));
     for (int i = 0; i < wheel_slots; ++i)
         bindings[i] = default_bindings[i];
     if (slots && env->GetStringLength(slots) == wheel_slots)
@@ -388,7 +395,13 @@ Java_org_develz_crawl_DcssTouch_zoneAt(JNIEnv *, jclass, jfloat x, jfloat y)
 {
     const std::lock_guard<std::mutex> lock(hit_lock);
     const int px = published.x(x);
-    const touch_zone zone = published.at(px, published.y(y));
+    const int py = published.y(y);
+    if (px >= skill_x && px < skill_x + skill_w
+        && py >= skill_y && py < skill_y + skill_h)
+    {
+        return TOUCH_SKILLS;
+    }
+    const touch_zone zone = published.at(px, py);
     if (zone == QUICK_BAR && px >= published.key_left)
         return TOUCH_KEYS;
     return zone;
@@ -409,18 +422,28 @@ Java_org_develz_crawl_DcssTouch_postGesture(JNIEnv *, jclass, jint phase,
     SDL_PushEvent(&event);
 }
 
+void mobile_skill_scroll_region(int x, int y, int w, int h)
+{
+    const std::lock_guard<std::mutex> lock(hit_lock);
+    skill_x = x;
+    skill_y = y;
+    skill_w = w;
+    skill_h = h;
+}
+
 int mobile_bar_height(int w, int h, int tile)
 {
     if (!bar_enabled)
         return 0;
-    return max(0, min(max(36, tile), min(h / 9, w / 5)));
+    return max(0, min(max(36, tile * bar_icon_percent / 100 + 4), min(h / 8, w / 5)));
 }
 
-void mobile_layout(int w, int h, int tile, int quick_height)
+void mobile_layout(int w, int h, int tile, int tab_tile, int quick_height)
 {
     width = w;
     height = h;
     cell = tile;
+    icon_tile = tab_tile;
     bar_height = quick_height;
     regions = hit_regions();
     regions.view_width = w;
@@ -449,9 +472,14 @@ bool mobile_cancel_gesture()
     return dirty;
 }
 
+bool mobile_is_gesture_event(const wm_event &ev)
+{
+    return ev.type == WME_CUSTOMEVENT && (ev.custom.code >> 8) == event_tag;
+}
+
 bool mobile_handle_event(const wm_event &ev, int &key, bool &dirty)
 {
-    if (ev.type != WME_CUSTOMEVENT || (ev.custom.code >> 8) != event_tag)
+    if (!mobile_is_gesture_event(ev))
         return false;
     if (!waiting)
         return true;
@@ -478,8 +506,10 @@ bool mobile_handle_event(const wm_event &ev, int &key, bool &dirty)
         }
         if (owner == PLAYER)
         {
-            radius = min(cell * 3, min(width, height - bar_height) / 3);
-            slot_size = max(1, radius * 3 / 5);
+            const int requested = icon_tile * wheel_icon_percent / 100;
+            const int limit = min(width, height - bar_height) / 3;
+            radius = min(max(cell * 2, requested * 2), limit);
+            slot_size = max(1, min(requested, radius * 2 / 3));
             const int margin = radius + slot_size / 2;
             center_x = max(margin, min(regions.player_x, width - margin));
             center_y = max(margin, min(regions.player_y, height - bar_height - margin));

@@ -21,6 +21,9 @@
 #include "libutil.h"
 #include "windowmanager.h"
 #include "ui-scissor.h"
+#ifdef __ANDROID__
+# include "tiles_mobile.h"
+#endif
 
 #ifdef USE_TILE_LOCAL
 # include "glwrapper.h"
@@ -2901,6 +2904,11 @@ bool UIRoot::on_event(wm_event& event)
         case WME_CUSTOMEVENT:
 #ifdef USE_TILE_LOCAL
         {
+#ifdef __ANDROID__
+            // An overlay gesture can still be queued when a screen opens.
+            if (mobile_is_gesture_event(event))
+                return true;
+#endif
             auto callback = reinterpret_cast<wm_timer_callback>(event.custom.data1);
             callback(0, nullptr);
             break;

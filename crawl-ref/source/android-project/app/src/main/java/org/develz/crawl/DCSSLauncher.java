@@ -133,6 +133,8 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         touchBar.setOnCheckedChangeListener(this);
         findViewById(R.id.wheelSlots).setOnClickListener(v -> editWheelSlots());
         updateTouchOptions();
+        setupIconSize(R.id.wheelIconSize, DcssTouch.WHEEL_SIZE, R.string.touch_wheel_size);
+        setupIconSize(R.id.barIconSize, DcssTouch.BAR_SIZE, R.string.touch_bar_size);
 
         // Create the init file if needed
         initFile = new File(getExternalFilesDir(null)+INIT_FILE);
@@ -162,6 +164,8 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         intent.putExtra(DcssTouch.WHEEL, touchWheel.isChecked());
         intent.putExtra(DcssTouch.BAR, touchBar.isChecked());
         intent.putExtra(DcssTouch.SLOTS, wheelSlots());
+        intent.putExtra(DcssTouch.WHEEL_SIZE, iconSize(DcssTouch.WHEEL_SIZE));
+        intent.putExtra(DcssTouch.BAR_SIZE, iconSize(DcssTouch.BAR_SIZE));
         intent.putExtra("keyboard_size", Math.round(keyboardSizePx));
         intent.putExtra("full_screen", fullScreen);
         startActivity(intent);
@@ -250,6 +254,42 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         findViewById(R.id.wheelSlots).setEnabled(touchWheel.isChecked());
         findViewById(R.id.extraKeyboardSpinnerLayout).setVisibility(
             touchBar.isChecked() ? View.GONE : View.VISIBLE);
+    }
+
+    private static final int[] ICON_SIZES = {75, 100, 125, 150, 175, 200};
+
+    private int iconSize(String key) {
+        int fallback = key.equals(DcssTouch.WHEEL_SIZE)
+            ? DcssTouch.DEFAULT_WHEEL_SIZE : DcssTouch.DEFAULT_ICON_SIZE;
+        int size = preferences.getInt(key, fallback);
+        for (int valid : ICON_SIZES) {
+            if (size == valid)
+                return size;
+        }
+        return fallback;
+    }
+
+    private void setupIconSize(int id, String key, int title) {
+        TextView button = findViewById(id);
+        button.setText(getString(R.string.touch_icon_size_value, getString(title), iconSize(key)));
+        button.setOnClickListener(v -> {
+            String[] sizes = new String[ICON_SIZES.length];
+            int checked = 0;
+            for (int i = 0; i < sizes.length; ++i) {
+                sizes[i] = getString(R.string.touch_icon_size_percent, ICON_SIZES[i]);
+                if (ICON_SIZES[i] == iconSize(key))
+                    checked = i;
+            }
+            new AlertDialog.Builder(this).setTitle(title)
+                .setSingleChoiceItems(sizes, checked, (dialog, which) -> {
+                    int size = ICON_SIZES[which];
+                    preferences.edit().putInt(key, size).apply();
+                    button.setText(getString(R.string.touch_icon_size_value, getString(title), size));
+                    dialog.dismiss();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+        });
     }
 
     private String wheelSlots() {

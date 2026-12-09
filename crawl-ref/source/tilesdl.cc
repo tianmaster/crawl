@@ -966,11 +966,13 @@ void TilesFramework::do_layout()
 
     int content_bottom = m_windowsz.y;
 #ifdef __ANDROID__
+    const int touch_icon_tile = max(m_region_tab->dx, m_region_tile->dy);
     const int bar_height = mobile_bar_height(m_windowsz.x, content_bottom,
-                                             m_region_tile->dy);
+                                             touch_icon_tile);
     content_bottom -= bar_height;
     message_y_divider = max(0, message_y_divider - bar_height);
-    mobile_layout(m_windowsz.x, m_windowsz.y, m_region_tile->dy, bar_height);
+    mobile_layout(m_windowsz.x, m_windowsz.y, m_region_tile->dy,
+                  touch_icon_tile, bar_height);
 #endif
 
     // stick message display to the bottom of the window
@@ -1219,7 +1221,8 @@ void TilesFramework::layout_statcol()
 
     int content_bottom = m_windowsz.y;
 #ifdef __ANDROID__
-    content_bottom -= mobile_bar_height(m_windowsz.x, m_windowsz.y, m_region_tile->dy);
+    content_bottom -= mobile_bar_height(m_windowsz.x, m_windowsz.y,
+                                        max(m_region_tab->dx, m_region_tile->dy));
 #endif
     for (tab_iterator it = m_tabs.begin(); it != m_tabs.end(); ++it)
     {

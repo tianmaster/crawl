@@ -64,6 +64,10 @@
     <string name="touch_wheel">Player action wheel</string>
     <string name="touch_wheel_slots">Edit wheel shortcuts</string>
     <string name="touch_wheel_reset">Reset slots</string>
+    <string name="touch_wheel_size">Wheel icon size</string>
+    <string name="touch_bar_size">Quick bar icon size</string>
+    <string name="touch_icon_size_value">%1$s · %2$d%%</string>
+    <string name="touch_icon_size_percent">%1$d%%</string>
     <string name="touch_quick_bar">Quick bar</string>
     <string name="touch_help">Hold or swipe from your character to open the wheel. Swipe the quick bar sideways for more shortcuts. Swipe up from the bottom edge for the full keyboard.</string>
     <string-array name="wheel_directions">
