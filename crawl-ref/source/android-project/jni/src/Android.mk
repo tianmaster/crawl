@@ -11,6 +11,7 @@ LOCAL_C_INCLUDES := $(LOCAL_PATH)/$(SDL_PATH)/include \
                     $(LOCAL_PATH)/../sqlite \
                     $(LOCAL_PATH)/../lua/src \
                     $(LOCAL_PATH)/../freetype/include \
+                    $(LOCAL_PATH)/../pcre \
                     $(LOCAL_PATH)/$(CRAWL_PATH) \
                     $(LOCAL_PATH)/$(CRAWL_PATH)/rltiles
 
@@ -317,6 +318,7 @@ LOCAL_SRC_FILES := $(SDL_PATH)/src/main/android/SDL_android_main.c \
     $(CRAWL_PATH)/tilereg-tab.cc \
     $(CRAWL_PATH)/tilereg-text.cc \
     $(CRAWL_PATH)/tilesdl.cc \
+    $(CRAWL_PATH)/tiles_mobile.cc \
     $(CRAWL_PATH)/tiletex.cc \
     $(CRAWL_PATH)/ui.cc \
     $(CRAWL_PATH)/windowmanager-sdl.cc \
@@ -335,10 +337,14 @@ LOCAL_SRC_FILES := $(SDL_PATH)/src/main/android/SDL_android_main.c \
     $(CRAWL_PATH)/rltiles/tiledef-unrand.cc \
     $(CRAWL_PATH)/version.cc
 
-LOCAL_SHARED_LIBRARIES := SDL2 SDL2_image mikmod smpeg2 SDL2_mixer freetype sqlite lua zlib
+LOCAL_SHARED_LIBRARIES := SDL2 SDL2_image mikmod smpeg2 SDL2_mixer freetype sqlite lua zlib \
+    libpcre
 
 LOCAL_LDLIBS := -ldl -lGLESv1_CM -lGLESv2 -llog -landroid
 
 LOCAL_ARM_MODE := arm
+
+# Windows: keep the link command line under the CreateProcess limit.
+LOCAL_SHORT_COMMANDS := true
 
 include $(BUILD_SHARED_LIBRARY)
