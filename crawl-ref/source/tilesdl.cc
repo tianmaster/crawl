@@ -3,6 +3,7 @@
 #ifdef USE_TILE_LOCAL
 
 #include "tilesdl.h"
+#include "tiles_mobile.h" // MOBILE-UI
 
 #include "ability.h"
 #include "artefact.h"
@@ -618,6 +619,11 @@ int TilesFramework::getch_ck()
 
     while (!key)
     {
+#ifdef __ANDROID__
+        // MOBILE-UI: keys queued by the touch overlay
+        if (const int mobile_key = mobile_take_key())
+            return mobile_key;
+#endif
         if (crawl_state.seen_hups)
             return ESCAPE;
 
@@ -625,6 +631,14 @@ int TilesFramework::getch_ck()
 
         if (wm->wait_event(&event, INT_MAX))
         {
+#ifdef __ANDROID__
+            // MOBILE-UI: wheel and quick bar eat their own events
+            if (mobile_handle_event(event))
+            {
+                redraw();
+                continue;
+            }
+#endif
             ticks = wm->get_ticks();
             if (!mouse_target_mode && event.type != WME_CUSTOMEVENT)
             {
@@ -945,6 +959,14 @@ void TilesFramework::do_layout()
     msg_height = msg_height / m_region_msg->dy * m_region_msg->dy;
     message_y_divider = m_windowsz.y - msg_height;
 
+    // MOBILE-UI: reserve the bottom strip for the touch quick bar
+    int bar_px = 0;
+#ifdef __ANDROID__
+    if (!message_overlay)
+        bar_px = mobile_bar_height(m_region_tile->dy);
+#endif
+    message_y_divider -= bar_px;
+
     // Expand dungeon region to cover partial tiles, then offset to keep player centred
     int tile_iw = m_stat_x_divider;
     int tile_ih = message_y_divider;
@@ -968,7 +990,7 @@ void TilesFramework::do_layout()
     else
     {
         m_region_msg->resize_to_fit(m_stat_x_divider, m_windowsz.y
-                                    - message_y_divider);
+                                    - message_y_divider - bar_px);
         m_region_msg->place(0, tile_ih, 0);
     }
 
@@ -1358,6 +1380,11 @@ void TilesFramework::redraw()
         m_tip_font->render_tooltip(m_mouse.x, m_mouse.y,
                 formatted_string(m_tooltip), min_pos, max_pos);
     }
+#ifdef __ANDROID__
+    // MOBILE-UI: overlay on top of all regions
+    mobile_render(m_windowsz.x, m_windowsz.y, m_region_tile->dx,
+                  m_active_layer == LAYER_NORMAL);
+#endif
     wm->swap_buffers();
 
     m_last_tick_redraw = wm->get_ticks();
