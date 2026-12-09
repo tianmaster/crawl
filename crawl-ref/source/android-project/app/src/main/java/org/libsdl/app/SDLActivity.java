@@ -33,6 +33,7 @@ import androidx.appcompat.app.AppCompatActivity;
 // CRAWL HACK: Custom keyboard
 import org.develz.crawl.DCSSKeyboard;
 import org.develz.crawl.DCSSKeyboardExtra;
+import org.develz.crawl.DcssTouch; // MOBILE-UI
 import org.develz.crawl.R;
 
 
@@ -1485,6 +1486,10 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // Touch events
     @Override
     public boolean onTouch(View v, MotionEvent event) {
+        // MOBILE-UI: long-press + slide opens the radial menu
+        if (DcssTouch.onTouch(event))
+            return true;
+
         /* Ref: http://developer.android.com/training/gestures/multi.html */
         int pointerCount = event.getPointerCount();
         int action = event.getActionMasked();
