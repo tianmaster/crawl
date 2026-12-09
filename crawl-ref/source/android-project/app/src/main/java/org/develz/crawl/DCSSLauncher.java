@@ -14,6 +14,9 @@ import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.Spinner;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -30,7 +33,6 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
     private static final String INIT_FILE = "/init.txt";
 
     private static final int DEFAULT_KEYBOARD = 0;
-    private static final int DEFAULT_EXTRA_LAYOUT = 0;
     private static final boolean DEFAULT_FULL_SCREEN = true;
 
     // Crawl's init file
@@ -45,8 +47,8 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
     // Extra keyboard options
     private int extraKeyboardOption;
 
-    // Extra keyboard layout
-    private int extraKeyboardLayoutOption;
+    private SwitchCompat touchWheel;
+    private SwitchCompat touchBar;
 
     // Keyboard size input
     EditText ksizeEditText;
@@ -87,7 +89,6 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         preferences = getPreferences(Context.MODE_PRIVATE);
         keyboardOption = preferences.getInt("keyboard", defaultKeyboard);
         extraKeyboardOption = preferences.getInt("extra_keyboard", DEFAULT_KEYBOARD);
-        extraKeyboardLayoutOption = preferences.getInt("extra_keyboard_layout", DEFAULT_EXTRA_LAYOUT);
         fullScreen = preferences.getBoolean("full_screen", DEFAULT_FULL_SCREEN);
 
         // Density is the relationship between px and dp
@@ -114,14 +115,6 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         extraKeyboardSpinner.setOnItemSelectedListener(this);
         extraKeyboardSpinner.setSelection(extraKeyboardOption);
 
-    Spinner extraKeyboardLayoutSpinner = findViewById(R.id.extraKeyboardLayoutSpinner);
-    ArrayAdapter<CharSequence> extraLayoutAdapter = ArrayAdapter.createFromResource(
-        this, R.array.extra_keyboard_layout_options, android.R.layout.simple_spinner_item);
-    extraLayoutAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-    extraKeyboardLayoutSpinner.setAdapter(extraLayoutAdapter);
-    extraKeyboardLayoutSpinner.setOnItemSelectedListener(this);
-    extraKeyboardLayoutSpinner.setSelection(extraKeyboardLayoutOption);
-
         // Keyboard size input
         ksizeEditText = findViewById(R.id.keyboardSize);
         ksizeEditText.setText(Integer.toString(keyboardSizeDp));
@@ -131,6 +124,15 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         fullScreenSwitch = findViewById(R.id.fullScreen);
         fullScreenSwitch.setChecked(fullScreen);
         fullScreenSwitch.setOnCheckedChangeListener(this);
+
+        touchWheel = findViewById(R.id.touchWheel);
+        touchBar = findViewById(R.id.touchBar);
+        touchWheel.setChecked(preferences.getBoolean(DcssTouch.WHEEL, true));
+        touchBar.setChecked(preferences.getBoolean(DcssTouch.BAR, true));
+        touchWheel.setOnCheckedChangeListener(this);
+        touchBar.setOnCheckedChangeListener(this);
+        findViewById(R.id.wheelSlots).setOnClickListener(v -> editWheelSlots());
+        updateTouchOptions();
 
         // Create the init file if needed
         initFile = new File(getExternalFilesDir(null)+INIT_FILE);
@@ -156,8 +158,10 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
     private void startGame(View v) {
         Intent intent = new Intent(getBaseContext(), DungeonCrawlStoneSoup.class);
         intent.putExtra("keyboard", keyboardOption);
-        intent.putExtra("extra_keyboard", extraKeyboardOption);
-    intent.putExtra("extra_keyboard_layout", extraKeyboardLayoutOption);
+        intent.putExtra("extra_keyboard", touchBar.isChecked() ? 0 : extraKeyboardOption);
+        intent.putExtra(DcssTouch.WHEEL, touchWheel.isChecked());
+        intent.putExtra(DcssTouch.BAR, touchBar.isChecked());
+        intent.putExtra(DcssTouch.SLOTS, wheelSlots());
         intent.putExtra("keyboard_size", Math.round(keyboardSizePx));
         intent.putExtra("full_screen", fullScreen);
         startActivity(intent);
@@ -203,9 +207,6 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         } else if (parent.getId() == R.id.extraKeyboardSpinner) {
             extraKeyboardOption = position;
             preferences.edit().putInt("extra_keyboard", position).apply();
-        } else if (parent.getId() == R.id.extraKeyboardLayoutSpinner) {
-            extraKeyboardLayoutOption = position;
-            preferences.edit().putInt("extra_keyboard_layout", position).apply();
         }
     }
 
@@ -239,7 +240,68 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         if (id == R.id.fullScreen) {
             fullScreen = b;
             preferences.edit().putBoolean("full_screen", fullScreen).apply();
+        } else if (id == R.id.touchWheel || id == R.id.touchBar) {
+            preferences.edit().putBoolean(id == R.id.touchWheel ? DcssTouch.WHEEL : DcssTouch.BAR, b).apply();
+            updateTouchOptions();
         }
+    }
+
+    private void updateTouchOptions() {
+        findViewById(R.id.wheelSlots).setEnabled(touchWheel.isChecked());
+        findViewById(R.id.extraKeyboardSpinnerLayout).setVisibility(
+            touchBar.isChecked() ? View.GONE : View.VISIBLE);
+    }
+
+    private String wheelSlots() {
+        String slots = preferences.getString(DcssTouch.SLOTS, DcssTouch.DEFAULT_SLOTS);
+        return slots.matches("[0-9AB]{8}") ? slots : DcssTouch.DEFAULT_SLOTS;
+    }
+
+    private void editWheelSlots() {
+        String slots = wheelSlots();
+        String[] directions = getResources().getStringArray(R.array.wheel_directions);
+        Spinner[] fields = new Spinner[directions.length];
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        int padding = Math.round(20 * density);
+        rows.setPadding(padding, 0, padding, 0);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(rows);
+
+        ArrayAdapter<CharSequence> actions = ArrayAdapter.createFromResource(
+            this, R.array.wheel_actions, android.R.layout.simple_spinner_item);
+        actions.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        for (int i = 0; i < directions.length; ++i) {
+            TextView label = new TextView(this);
+            label.setText(directions[i]);
+            rows.addView(label);
+            Spinner field = new Spinner(this);
+            field.setId(View.generateViewId());
+            label.setLabelFor(field.getId());
+            field.setContentDescription(directions[i]);
+            field.setAdapter(actions);
+            field.setSelection(Character.digit(slots.charAt(i), 16));
+            rows.addView(field);
+            fields[i] = field;
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle(R.string.touch_wheel_slots)
+            .setView(scroll)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.touch_wheel_reset, null)
+            .setPositiveButton(android.R.string.ok, (d, which) -> {
+                StringBuilder value = new StringBuilder(fields.length);
+                for (Spinner field : fields)
+                    value.append("0123456789AB".charAt(field.getSelectedItemPosition()));
+                preferences.edit().putString(DcssTouch.SLOTS, value.toString()).apply();
+            })
+            .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            for (int i = 0; i < fields.length; ++i)
+                fields[i].setSelection(Character.digit(DcssTouch.DEFAULT_SLOTS.charAt(i), 16));
+        });
     }
 
 }

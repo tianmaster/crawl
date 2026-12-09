@@ -112,32 +112,6 @@
             </LinearLayout>
 
             <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:layout_marginHorizontal="6dp"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="50dp"
-                    android:layout_weight="1"
-                    android:gravity="end"
-                    android:layout_marginEnd="6dp"
-                    android:text="@string/extra_keyboard_layout"
-                    android:textStyle="bold" />
-
-                <Spinner
-                    android:id="@+id/extraKeyboardLayoutSpinner"
-                    android:layout_width="match_parent"
-                    android:layout_height="36dp"
-                    android:layout_weight="1"
-                    android:background="@color/dark_green"
-                    android:popupBackground="@color/dark_green"
-                    android:spinnerMode="dropdown" />
-            </LinearLayout>
-
-            <LinearLayout
                 android:id="@+id/keyboardSizeLayout"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -195,6 +169,31 @@
 
                 </LinearLayout>
             </LinearLayout>
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/touchWheel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/touch_wheel" />
+
+            <Button
+                android:id="@+id/wheelSlots"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/touch_wheel_slots" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/touchBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/touch_quick_bar" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:text="@string/touch_help" />
         </LinearLayout>
     </ScrollView>
 </RelativeLayout>

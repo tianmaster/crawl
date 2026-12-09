@@ -324,6 +324,7 @@ LOCAL_SRC_FILES := $(SDL_PATH)/src/main/android/SDL_android_main.c \
     $(CRAWL_PATH)/tilereg-tab.cc \
     $(CRAWL_PATH)/tilereg-text.cc \
     $(CRAWL_PATH)/tilesdl.cc \
+    $(CRAWL_PATH)/tiles_mobile.cc \
     $(CRAWL_PATH)/tiletex.cc \
     $(CRAWL_PATH)/ui.cc \
     $(CRAWL_PATH)/ui-narrow.cc \

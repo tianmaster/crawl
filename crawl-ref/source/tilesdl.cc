@@ -3,6 +3,9 @@
 #ifdef USE_TILE_LOCAL
 
 #include "tilesdl.h"
+#ifdef __ANDROID__
+#include "tiles_mobile.h"
+#endif
 
 #include "ability.h"
 #include "artefact.h"
@@ -606,6 +609,10 @@ int TilesFramework::getch_ck()
                 = (mouse_control::current_mode() == MOUSE_MODE_TARGET_PATH
                    || mouse_control::current_mode() == MOUSE_MODE_TARGET_DIR);
 
+#ifdef __ANDROID__
+    const mobile_input touch_input(m_active_layer == LAYER_NORMAL
+        && mouse_control::current_mode() == MOUSE_MODE_COMMAND);
+#endif
     const unsigned int ticks_per_screen_redraw = Options.tile_update_rate;
 
 
@@ -625,6 +632,25 @@ int TilesFramework::getch_ck()
 
         if (wm->wait_event(&event, INT_MAX))
         {
+#ifdef __ANDROID__
+            bool touch_dirty = false;
+            if (mobile_handle_event(event, key, touch_dirty))
+            {
+                if (touch_dirty)
+                    redraw();
+                continue;
+            }
+            if (event.type == WME_ACTIVEEVENT || event.type == WME_KEYDOWN
+                || event.type == WME_RESIZE)
+            {
+                if (mobile_cancel_gesture())
+                {
+                    set_need_redraw();
+                    if (event.type == WME_KEYDOWN && event.key.keysym.sym == ESCAPE)
+                        continue;
+                }
+            }
+#endif
             ticks = wm->get_ticks();
             if (!mouse_target_mode && event.type != WME_CUSTOMEVENT)
             {
@@ -938,12 +964,22 @@ void TilesFramework::do_layout()
     if (message_overlay)
         message_y_divider = m_windowsz.y;
 
+    int content_bottom = m_windowsz.y;
+#ifdef __ANDROID__
+    const int bar_height = mobile_bar_height(m_stat_x_divider, content_bottom,
+                                             m_region_tile->dy);
+    content_bottom -= bar_height;
+    message_y_divider = max(0, message_y_divider - bar_height);
+    mobile_layout(m_windowsz.x, m_windowsz.y, m_region_tile->dy,
+                  m_stat_x_divider, bar_height);
+#endif
+
     // stick message display to the bottom of the window
-    int msg_height = m_windowsz.y-message_y_divider;
+    int msg_height = content_bottom - message_y_divider;
     // this is very slightly off on high-dpi displays, but it should be taken
     // care of by resize_to_fit later
     msg_height = msg_height / m_region_msg->dy * m_region_msg->dy;
-    message_y_divider = m_windowsz.y - msg_height;
+    message_y_divider = content_bottom - msg_height;
 
     // Expand dungeon region to cover partial tiles, then offset to keep player centred
     int tile_iw = m_stat_x_divider;
@@ -967,7 +1003,7 @@ void TilesFramework::do_layout()
     }
     else
     {
-        m_region_msg->resize_to_fit(m_stat_x_divider, m_windowsz.y
+        m_region_msg->resize_to_fit(m_stat_x_divider, content_bottom
                                     - message_y_divider);
         m_region_msg->place(0, tile_ih, 0);
     }
@@ -1358,6 +1394,16 @@ void TilesFramework::redraw()
         m_tip_font->render_tooltip(m_mouse.x, m_mouse.y,
                 formatted_string(m_tooltip), min_pos, max_pos);
     }
+#ifdef __ANDROID__
+    const bool touch_visible = m_active_layer == LAYER_NORMAL
+        && mouse_control::current_mode() == MOUSE_MODE_COMMAND
+        && m_region_tile->on_screen(you.pos());
+    coord_def player_px;
+    if (touch_visible)
+        grid_to_screen(you.pos(), &player_px);
+    mobile_render(touch_visible, player_px.x + m_region_tile->dx / 2,
+                  player_px.y + m_region_tile->dy / 2);
+#endif
     wm->swap_buffers();
 
     m_last_tick_redraw = wm->get_ticks();

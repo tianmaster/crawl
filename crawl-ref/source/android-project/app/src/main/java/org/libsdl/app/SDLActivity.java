@@ -34,7 +34,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import org.develz.crawl.DCSSKeyboard;
 import org.develz.crawl.DCSSKeyboardBase;
 import org.develz.crawl.DCSSKeyboardExtra;
-import org.develz.crawl.DCSSKeyboardSidebar;
+import org.develz.crawl.DcssTouch;
 import org.develz.crawl.R;
 
 
@@ -71,7 +71,6 @@ public class SDLActivity extends AppCompatActivity {
     protected static DCSSKeyboardBase mKeyboardExtra;
     protected static int keyboardOption;
     protected static int extraKeyboardOption;
-    protected static int extraKeyboardLayoutOption;
     protected static int keyboardSize;
     protected static boolean fullScreen;
     protected static View mTextEdit;
@@ -232,12 +231,10 @@ public class SDLActivity extends AppCompatActivity {
 
         // CRAWL HACK: Custom keyboard (START)
         Intent intent = getIntent();
-    keyboardOption = intent.getIntExtra("keyboard", 0);
+        keyboardOption = intent.getIntExtra("keyboard", 0);
         Log.i(TAG, "Keyboard option: " + keyboardOption);
         extraKeyboardOption = intent.getIntExtra("extra_keyboard", 0);
         Log.i(TAG, "Extra keyboard option: " + extraKeyboardOption);
-    extraKeyboardLayoutOption = intent.getIntExtra("extra_keyboard_layout", 0);
-    Log.i(TAG, "Extra keyboard layout: " + extraKeyboardLayoutOption);
         keyboardSize = intent.getIntExtra("keyboard_size", 0);
         Log.i(TAG, "Extra keyboard option: " + keyboardSize);
         fullScreen = intent.getBooleanExtra("full_screen", false);
@@ -246,15 +243,14 @@ public class SDLActivity extends AppCompatActivity {
         mLayout = new RelativeLayout(this);
         mLayout.setFitsSystemWindows(true);
         mLayout.setBackgroundColor(getResources().getColor(R.color.black));
+        DcssTouch.configure(intent.getBooleanExtra(DcssTouch.WHEEL, true),
+                intent.getBooleanExtra(DcssTouch.BAR, true),
+                intent.getStringExtra(DcssTouch.SLOTS));
         mSurface = new SDLSurface(getApplication());
         mKeyboard = new DCSSKeyboard(this);
         mKeyboard.setVisibility(View.INVISIBLE);
         mKeyboard.initKeyboard(keyboardOption, keyboardSize);
-        if (extraKeyboardLayoutOption == 1) {
-            mKeyboardExtra = new DCSSKeyboardSidebar(this);
-        } else {
-            mKeyboardExtra = new DCSSKeyboardExtra(this);
-        }
+        mKeyboardExtra = new DCSSKeyboardExtra(this);
         mKeyboardExtra.setVisibility(View.INVISIBLE);
         mKeyboardExtra.initSDL(this);
         mKeyboardExtra.initKeyboard(extraKeyboardOption, keyboardSize);
@@ -1252,63 +1248,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // CRAWL HACK: Last resize event time
     protected static long lastResize = 0L;
 
-    // CRAWL HACK: Keep track of scroll status
-    protected static boolean scrolling;
-
-    // Store the start of a potential swipe gesture and tap.
-    protected static float swipeStartX = 0f;
-    protected static float swipeStartY = 0f;
-    private static long touchStartTimeMs = 0L;
-    private static float touchStartX = 0f;
-    private static float touchStartY = 0f;
-    private static float lastTouchX = 0f;
-    private static float lastTouchY = 0f;
-
-    // Gesture thresholds
-    private static final int SWIPE_THRESHOLD_DP = 25;
-    private static final long TAP_MAX_DURATION_MS = 400L;
-    private static final long LONG_PRESS_THRESHOLD_MS = 200L;
-    private static final long SWIPE_REPEAT_DELAY_MS = 400L;
-    private static final long SWIPE_REPEAT_INTERVAL_MS = 30L;
-    private float density;
-    private float swipeThresholdPx;
-
-    private final Handler swipeRepeatHandler = new Handler(Looper.getMainLooper());
-    private boolean swipeActive = false;
-    private int activeSwipeKeyCode = -1;
-    private boolean swipeDispatchedDuringHold = false;
-    private boolean primaryTouchActive = false;
-    private boolean longPressTriggered = false;
-    private boolean longPressScheduled = false;
-
-    private final Runnable swipeRepeatRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!swipeActive || activeSwipeKeyCode == -1) {
-                return;
-            }
-            sendFunctionKey(activeSwipeKeyCode);
-            swipeDispatchedDuringHold = true;
-            swipeRepeatHandler.postDelayed(this, SWIPE_REPEAT_INTERVAL_MS);
-        }
-    };
-    private final Runnable longPressRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!primaryTouchActive || !swipeActive || scrolling || activeSwipeKeyCode != -1) {
-                return;
-            }
-            float dx = lastTouchX - touchStartX;
-            float dy = lastTouchY - touchStartY;
-            float margin = getTapMargin();
-            if (Math.abs(dx) > margin || Math.abs(dy) > margin) {
-                return;
-            }
-            longPressScheduled = false;
-            longPressTriggered = true;
-            SDLActivity.onNativeMouse(MotionEvent.BUTTON_SECONDARY, MotionEvent.ACTION_DOWN, lastTouchX, lastTouchY);
-        }
-    };
+    private final DcssTouch touch;
 
     // Startup
     public SDLSurface(Context context) {
@@ -1324,9 +1264,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         mDisplay = ((WindowManager)context.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
         mSensorManager = (SensorManager)context.getSystemService(Context.SENSOR_SERVICE);
 
-        // Density setup
-        density = context.getResources().getDisplayMetrics().density;
-        swipeThresholdPx = SWIPE_THRESHOLD_DP * density;
+        touch = new DcssTouch(context);
 
         if (Build.VERSION.SDK_INT >= 12) {
             setOnGenericMotionListener(new SDLGenericMotionListener_API12());
@@ -1338,6 +1276,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     }
 
     public void handlePause() {
+        touch.cancel();
         enableSensor(Sensor.TYPE_ACCELEROMETER, false);
     }
 
@@ -1364,6 +1303,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // Called when we lose the surface
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        touch.cancel();
         Log.v("SDL", "surfaceDestroyed()");
 
         // Transition to pause, if needed
@@ -1379,6 +1319,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     public void surfaceChanged(SurfaceHolder holder,
                                int format, int width, int height) {
         Log.v("SDL", "surfaceChanged()");
+        touch.cancel();
 
         // CRAWL HACK: Wait if we just processed the last event to make sure it's over
         long currentTime = System.currentTimeMillis();
@@ -1545,8 +1486,6 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // Touch events
     @Override
     public boolean onTouch(View v, MotionEvent event) {
-        /* Ref: http://developer.android.com/training/gestures/multi.html */
-        int pointerCount = event.getPointerCount();
         int action = event.getActionMasked();
         int mouseButton;
         // !!! FIXME: dump this SDK check after 2.0.4 ships and require API14.
@@ -1570,254 +1509,9 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
             } else {
                 SDLActivity.onNativeMouse(mouseButton, action, event.getX(0), event.getY(0));
             }
-            // SDLActivity.onNativeMouse(mouseButton, action, event.getX(0), event.getY(0));
-        } else {
-            switch(action) {
-                case MotionEvent.ACTION_MOVE:
-
-                    // CRAWL HACK: Scroll with 2 fingers
-                    if (pointerCount > 1) {
-                        cancelLongPressDetection();
-                        longPressTriggered = false;
-                        primaryTouchActive = false;
-                        int historySize = event.getHistorySize();
-                        if (historySize > 0) {
-                            float scroll0 = event.getY(0) - event.getHistoricalY(0, 0);
-                            float scroll1 = event.getY(1) - event.getHistoricalY(1, 0);
-                            if ((scroll0 * scroll1) > 0) { // Both are positive or negative
-                                SDLActivity.onNativeMouse(MotionEvent.BUTTON_PRIMARY, MotionEvent.ACTION_SCROLL, 0, scroll0*0.1f);
-                            }
-                        }
-                        cancelSwipeRepeat();
-                        return true;
-                    }
-
-                    // Forward move events for single-finger drag gestures
-                    float currentX = event.getX(0);
-                    float currentY = event.getY(0);
-                    lastTouchX = currentX;
-                    lastTouchY = currentY;
-                    if (longPressScheduled) {
-                        float dx = currentX - touchStartX;
-                        float dy = currentY - touchStartY;
-                        float margin = getTapMargin();
-                        if (Math.abs(dx) > margin || Math.abs(dy) > margin) {
-                            cancelLongPressDetection();
-                        }
-                    }
-                    if (!longPressTriggered) {
-                        SDLActivity.onNativeMouse(MotionEvent.BUTTON_PRIMARY, action, currentX, currentY);
-                    } else {
-                        SDLActivity.onNativeMouse(MotionEvent.BUTTON_SECONDARY, action, currentX, currentY);
-                    }
-                    if (swipeActive) {
-                        updateSwipeDirection(currentX, currentY);
-                    }
-                    break;
-
-                // Start scrolling or clear flags
-                //case MotionEvent.ACTION_POINTER_UP:
-                case MotionEvent.ACTION_POINTER_DOWN:
-                    scrolling = true;
-                    cancelSwipeRepeat();
-                    cancelLongPressDetection();
-                    longPressTriggered = false;
-                    primaryTouchActive = false;
-                    swipeActive = false;
-                    break;
-
-                // Touch Down: Start gesture detection
-                case MotionEvent.ACTION_DOWN:
-                    swipeStartX = event.getX();
-                    swipeStartY = event.getY();
-                    swipeActive = true;
-                    activeSwipeKeyCode = -1;
-                    swipeDispatchedDuringHold = false;
-                    swipeRepeatHandler.removeCallbacks(swipeRepeatRunnable);
-                    touchStartTimeMs = System.currentTimeMillis();
-                    touchStartX = swipeStartX;
-                    touchStartY = swipeStartY;
-                    lastTouchX = swipeStartX;
-                    lastTouchY = swipeStartY;
-                    primaryTouchActive = true;
-                    longPressTriggered = false;
-                    cancelLongPressDetection();
-                    scheduleLongPressDetection();
-                    break;
-
-                // Touch Up: Execute Tap, Long Press, or Swipe completion
-                case MotionEvent.ACTION_UP:
-                    float endX = event.getX(0);
-                    float endY = event.getY(0);
-                    float deltaX = endX - swipeStartX;
-                    float deltaY = endY - swipeStartY;
-                    lastTouchX = endX;
-                    lastTouchY = endY;
-                    if (!scrolling) {
-                        int keyCode = determineSwipeKey(deltaX, deltaY);
-                        boolean dispatchMouseUp = false;
-                        float clickX = endX;
-                        float clickY = endY;
-                        if (longPressTriggered) {
-                            dispatchMouseUp = true;
-                        } else if (keyCode != -1) {
-                            if (!swipeDispatchedDuringHold) {
-                                sendFunctionKey(keyCode);
-                            }
-                        } else {
-                            long elapsed = System.currentTimeMillis() - touchStartTimeMs;
-                            if (elapsed <= TAP_MAX_DURATION_MS) {
-                                // Anchor taps to the touchdown point so slight finger drift
-                                // doesn't fall into the gap between tap and swipe thresholds.
-                                clickX = touchStartX;
-                                clickY = touchStartY;
-                                SDLActivity.onNativeMouse(MotionEvent.BUTTON_PRIMARY, MotionEvent.ACTION_DOWN, clickX, clickY);
-                                dispatchMouseUp = true;
-                            } else {
-                                float margin = getTapMargin();
-                                float tapDx = endX - touchStartX;
-                                float tapDy = endY - touchStartY;
-                                if (elapsed >= LONG_PRESS_THRESHOLD_MS
-                                    && Math.abs(tapDx) <= margin
-                                    && Math.abs(tapDy) <= margin) {
-                                    clickX = touchStartX;
-                                    clickY = touchStartY;
-                                    SDLActivity.onNativeMouse(MotionEvent.BUTTON_SECONDARY, MotionEvent.ACTION_DOWN, clickX, clickY);
-                                    dispatchMouseUp = true;
-                                }
-                            }
-                        }
-                        if (dispatchMouseUp) {
-                            SDLActivity.onNativeMouse(0, MotionEvent.ACTION_UP, clickX, clickY);
-                        }
-                    }
-                    scrolling = false;
-                    swipeActive = false;
-                    cancelSwipeRepeat();
-                    cancelLongPressDetection();
-                    longPressTriggered = false;
-                    primaryTouchActive = false;
-                    swipeStartX = 0f;
-                    swipeStartY = 0f;
-                    touchStartTimeMs = 0L;
-                    break;
-
-                case MotionEvent.ACTION_CANCEL:
-                    // CRAWL HACK: Stop actions
-                    scrolling = false;
-                    swipeStartX = 0f;
-                    swipeStartY = 0f;
-                    swipeActive = false;
-                    cancelSwipeRepeat();
-                    cancelLongPressDetection();
-                    longPressTriggered = false;
-                    primaryTouchActive = false;
-                    touchStartTimeMs = 0L;
-                    break;
-
-                default:
-                    break;
-            }
+            return true;
         }
-
-        return true;
-   }
-
-    private void updateSwipeDirection(float currentX, float currentY) {
-        if (longPressTriggered) {
-            return;
-        }
-        float deltaX = currentX - swipeStartX;
-        float deltaY = currentY - swipeStartY;
-        float absX = Math.abs(deltaX);
-        float absY = Math.abs(deltaY);
-
-        if (longPressScheduled) {
-            float dxFromStart = currentX - touchStartX;
-            float dyFromStart = currentY - touchStartY;
-            float margin = getTapMargin();
-            if (Math.abs(dxFromStart) > margin || Math.abs(dyFromStart) > margin) {
-                cancelLongPressDetection();
-            }
-        }
-
-        if (absX <= swipeThresholdPx && absY <= swipeThresholdPx) {
-            boolean hadActiveDirection = activeSwipeKeyCode != -1;
-            cancelSwipeRepeat();
-            if (hadActiveDirection) {
-                swipeStartX = currentX;
-                swipeStartY = currentY;
-            }
-            return;
-        }
-
-        int keyCode = determineSwipeKey(deltaX, deltaY);
-        if (keyCode == -1) {
-            cancelSwipeRepeat();
-            return;
-        }
-
-        if (keyCode != activeSwipeKeyCode) {
-            activeSwipeKeyCode = keyCode;
-            swipeRepeatHandler.removeCallbacks(swipeRepeatRunnable);
-            swipeDispatchedDuringHold = false;
-            cancelLongPressDetection();
-            longPressTriggered = false;
-            if (swipeActive) {
-                swipeRepeatHandler.postDelayed(swipeRepeatRunnable, SWIPE_REPEAT_DELAY_MS);
-            }
-        }
-    }
-
-    private int determineSwipeKey(float deltaX, float deltaY) {
-        float absX = Math.abs(deltaX);
-        float absY = Math.abs(deltaY);
-        if (absX <= swipeThresholdPx && absY <= swipeThresholdPx) {
-            return -1;
-        }
-
-        if (absX > swipeThresholdPx && absY > swipeThresholdPx && absY < 2 * absX && absX < 2 * absY) {
-            if (deltaX > 0 && deltaY > 0) {
-                return KeyEvent.KEYCODE_F9;
-            } else if (deltaX > 0 && deltaY < 0) {
-                return KeyEvent.KEYCODE_F3;
-            } else if (deltaX < 0 && deltaY > 0) {
-                return KeyEvent.KEYCODE_F7;
-            }
-            return KeyEvent.KEYCODE_F1;
-        }
-
-        if (absX > absY) {
-            return deltaX > 0 ? KeyEvent.KEYCODE_F6 : KeyEvent.KEYCODE_F4;
-        }
-
-        return deltaY > 0 ? KeyEvent.KEYCODE_F8 : KeyEvent.KEYCODE_F2;
-    }
-
-    private void cancelSwipeRepeat() {
-        swipeRepeatHandler.removeCallbacks(swipeRepeatRunnable);
-        activeSwipeKeyCode = -1;
-        swipeDispatchedDuringHold = false;
-    }
-
-    private void scheduleLongPressDetection() {
-        swipeRepeatHandler.removeCallbacks(longPressRunnable);
-        longPressScheduled = true;
-        swipeRepeatHandler.postDelayed(longPressRunnable, LONG_PRESS_THRESHOLD_MS);
-    }
-
-    private void cancelLongPressDetection() {
-        swipeRepeatHandler.removeCallbacks(longPressRunnable);
-        longPressScheduled = false;
-    }
-
-    private float getTapMargin() {
-        return Math.min(mWidth, mHeight) / 100f;
-    }
-
-    private void sendFunctionKey(int keyCode) {
-        SDLActivity.onNativeKeyDown(keyCode);
-        SDLActivity.onNativeKeyUp(keyCode);
+        return touch.onTouch(event, getHeight());
     }
 
     // Sensor events
