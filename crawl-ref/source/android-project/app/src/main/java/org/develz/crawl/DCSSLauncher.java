@@ -254,7 +254,9 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
 
     private String wheelSlots() {
         String slots = preferences.getString(DcssTouch.SLOTS, DcssTouch.DEFAULT_SLOTS);
-        return slots.matches("[0-9AB]{8}") ? slots : DcssTouch.DEFAULT_SLOTS;
+        // Migrate the original preset. Other saved directions retain their slot IDs.
+        return slots.matches("[0-9AB]{8}") && !slots.equals("01234567")
+            ? slots : DcssTouch.DEFAULT_SLOTS;
     }
 
     private void editWheelSlots() {

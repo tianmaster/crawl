@@ -14,7 +14,7 @@ public final class DcssTouch {
     public static final String WHEEL = "touch_wheel";
     public static final String BAR = "touch_quick_bar";
     public static final String SLOTS = "touch_wheel_slots";
-    public static final String DEFAULT_SLOTS = "01234567";
+    public static final String DEFAULT_SLOTS = "03169572";
 
     // Shared with tiles_mobile.cc.
     private static final int PLAYFIELD = 0, PLAYER = 1, QUICK_BAR = 2, KEYS = 3;
@@ -27,9 +27,12 @@ public final class DcssTouch {
         KeyEvent.KEYCODE_F2, KeyEvent.KEYCODE_F3
     };
 
+    private final Runnable holdWheel = () -> openWheel();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final float slop, swipeDistance, wheelDistance, keyboardDistance, edgeSize;
     private boolean active, multiTouch, moved, overlay, keyboardEdge, repeated;
+    private boolean primaryMouse;
+    private int surfaceWidth, surfaceHeight;
     private int owner, direction = NO_DIRECTION;
     private float downX, downY, scrollY0, scrollY1;
 
@@ -54,22 +57,59 @@ public final class DcssTouch {
     }
 
     public static native void configure(boolean wheel, boolean bar, String slots);
-    private static native int zoneAt(float x, float y);
-    private static native void postGesture(int phase, int owner, float x, float y);
+    private static native int zoneAt(float relativeX, float relativeY);
+    private static native void postGesture(int phase, int owner, float relativeX, float relativeY);
 
     public void cancel() {
         if (overlay)
             postGesture(CANCEL, owner, 0, 0);
         clear();
+        primaryMouse = false;
     }
 
     private void clear() {
+        handler.removeCallbacks(holdWheel);
         handler.removeCallbacks(repeat);
         active = multiTouch = overlay = moved = repeated = false;
         direction = NO_DIRECTION;
     }
 
-    public boolean onTouch(MotionEvent event, int height) {
+    private int zoneAt(float x, float y, int width, int height) {
+        return zoneAt(x / Math.max(1, width), y / Math.max(1, height));
+    }
+
+    private void post(int phase, float x, float y) {
+        postGesture(phase, owner, x / Math.max(1, surfaceWidth),
+                    y / Math.max(1, surfaceHeight));
+    }
+
+    private void openWheel() {
+        if (active && owner == PLAYER && !overlay) {
+            overlay = true;
+            post(START, downX, downY);
+        }
+    }
+
+    public boolean handlePrimaryMouse(MotionEvent event, int width, int height) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            if ((event.getButtonState() & MotionEvent.BUTTON_PRIMARY) == 0
+                    || zoneAt(event.getX(), event.getY(), width, height) == PLAYFIELD
+                       && event.getY() < height - edgeSize)
+                return false;
+            onTouch(event, width, height);
+            primaryMouse = true;
+            return true;
+        }
+        if (!primaryMouse)
+            return false;
+        onTouch(event, width, height);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+            primaryMouse = false;
+        return true;
+    }
+
+    public boolean onTouch(MotionEvent event, int width, int height) {
         float x = event.getX();
         float y = event.getY();
         switch (event.getActionMasked()) {
@@ -78,11 +118,17 @@ public final class DcssTouch {
             active = true;
             downX = x;
             downY = y;
-            owner = zoneAt(x, y);
+            surfaceWidth = width;
+            surfaceHeight = height;
+            owner = zoneAt(x, y, width, height);
             keyboardEdge = owner == KEYS || (owner != PLAYER && y >= height - edgeSize);
+            if (owner == KEYS)
+                owner = QUICK_BAR;
             if (owner == QUICK_BAR) {
                 overlay = true;
-                postGesture(START, owner, x, y);
+                post(START, x, y);
+            } else if (owner == PLAYER) {
+                handler.postDelayed(holdWheel, ViewConfiguration.getLongPressTimeout());
             }
             break;
         case MotionEvent.ACTION_POINTER_DOWN:
@@ -136,12 +182,10 @@ public final class DcssTouch {
         float dy = y - downY;
         double distance = Math.hypot(dx, dy);
         moved |= distance > slop;
-        if (owner == PLAYER && !overlay && distance >= wheelDistance) {
-            overlay = true;
-            postGesture(START, owner, downX, downY);
-        }
+        if (owner == PLAYER && distance >= wheelDistance)
+            openWheel();
         if (overlay) {
-            postGesture(MOVE, owner, x, y);
+            post(MOVE, x, y);
             return;
         }
         if (owner != PLAYFIELD)
@@ -187,20 +231,16 @@ public final class DcssTouch {
                 postGesture(CANCEL, owner, 0, 0);
             SDLActivity.jniKeyboardControl(2);
         } else if (overlay) {
-            postGesture(RELEASE, owner, x, y);
+            post(RELEASE, x, y);
         } else if (direction != NO_DIRECTION) {
             if (!repeated)
                 sendDirection();
         } else if (!moved && !repeated) {
-            if (owner == KEYS) {
-                SDLActivity.jniKeyboardControl(2);
-            } else {
-                int button = event.getEventTime() - event.getDownTime()
-                    >= ViewConfiguration.getLongPressTimeout()
-                    ? MotionEvent.BUTTON_SECONDARY : MotionEvent.BUTTON_PRIMARY;
-                SDLActivity.onNativeMouse(button, MotionEvent.ACTION_DOWN, downX, downY);
-                SDLActivity.onNativeMouse(0, MotionEvent.ACTION_UP, downX, downY);
-            }
+            int button = event.getEventTime() - event.getDownTime()
+                >= ViewConfiguration.getLongPressTimeout()
+                ? MotionEvent.BUTTON_SECONDARY : MotionEvent.BUTTON_PRIMARY;
+            SDLActivity.onNativeMouse(button, MotionEvent.ACTION_DOWN, downX, downY);
+            SDLActivity.onNativeMouse(0, MotionEvent.ACTION_UP, downX, downY);
         }
     }
 }

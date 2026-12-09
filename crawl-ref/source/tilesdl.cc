@@ -966,12 +966,11 @@ void TilesFramework::do_layout()
 
     int content_bottom = m_windowsz.y;
 #ifdef __ANDROID__
-    const int bar_height = mobile_bar_height(m_stat_x_divider, content_bottom,
+    const int bar_height = mobile_bar_height(m_windowsz.x, content_bottom,
                                              m_region_tile->dy);
     content_bottom -= bar_height;
     message_y_divider = max(0, message_y_divider - bar_height);
-    mobile_layout(m_windowsz.x, m_windowsz.y, m_region_tile->dy,
-                  m_stat_x_divider, bar_height);
+    mobile_layout(m_windowsz.x, m_windowsz.y, m_region_tile->dy, bar_height);
 #endif
 
     // stick message display to the bottom of the window
@@ -1218,6 +1217,10 @@ void TilesFramework::layout_statcol()
     if (in_headless_mode())
         return;
 
+    int content_bottom = m_windowsz.y;
+#ifdef __ANDROID__
+    content_bottom -= mobile_bar_height(m_windowsz.x, m_windowsz.y, m_region_tile->dy);
+#endif
     for (tab_iterator it = m_tabs.begin(); it != m_tabs.end(); ++it)
     {
         delete it->second;
@@ -1237,7 +1240,7 @@ void TilesFramework::layout_statcol()
         // * commands will be on right as tabs
         // * stats will be squeezed in gap between dungeon and commands
         m_statcol_top = 0;
-        m_statcol_bottom = m_windowsz.y;
+        m_statcol_bottom = content_bottom;
 
         // resize stats to be up to beginning of command tabs
         //  ... this works because the margin (ox) on m_region_tab contains the tabs themselves
@@ -1253,10 +1256,10 @@ void TilesFramework::layout_statcol()
         m_region_tab->set_small_layout(false, m_windowsz);
         m_region_tab->place(m_stat_col, m_statcol_top);
         m_region_tab->resize_to_fit(m_windowsz.x - m_region_tab->sx,
-                                    m_windowsz.y - m_region_tab->sy);
+                                    content_bottom - m_region_tab->sy);
         // region extends ~1/2-tile beyond window (rendered area touches right edge)
         m_region_tab->resize(m_region_tab->mx+1, min_inv_height);
-        m_region_tab->place(m_stat_col, m_windowsz.y - m_region_tab->wy);
+        m_region_tab->place(m_stat_col, content_bottom - m_region_tab->wy);
         m_statcol_bottom = m_region_tab->sy - m_tab_margin;
 
         m_region_stat->resize(m_region_stat->mx, min_stat_height);

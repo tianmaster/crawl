@@ -65,14 +65,14 @@
     <string name="touch_wheel_slots">Edit wheel shortcuts</string>
     <string name="touch_wheel_reset">Reset slots</string>
     <string name="touch_quick_bar">Quick bar</string>
-    <string name="touch_help">Swipe from your character to choose a wheel shortcut. Swipe elsewhere for direction keys. Swipe up from Keys or the bottom edge for the full keyboard.</string>
+    <string name="touch_help">Hold or swipe from your character to open the wheel. Swipe the quick bar sideways for more shortcuts. Swipe up from the bottom edge for the full keyboard.</string>
     <string-array name="wheel_directions">
         <item>Up</item><item>Up right</item><item>Right</item><item>Down right</item>
         <item>Down</item><item>Down left</item><item>Left</item><item>Up left</item>
     </string-array>
     <string-array name="wheel_actions">
         <item>Cast spell</item><item>Abilities</item><item>Items</item><item>Evoke</item>
-        <item>Throw</item><item>Rest</item><item>Explore</item><item>Pick up</item>
+        <item>Throw</item><item>Rest</item><item>Explore</item><item>Look</item>
         <item>Wait</item><item>Map</item><item>Keyboard</item><item>Empty</item>
     </string-array>
 </resources>

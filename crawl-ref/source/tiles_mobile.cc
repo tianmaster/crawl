@@ -15,6 +15,7 @@
 #include "cio.h"
 #include "command.h"
 #include "glwrapper.h"
+#include "item-name.h"
 #include "macro.h"
 #include "player.h"
 #include "prompt.h"
@@ -27,6 +28,7 @@
 #include "tilefont.h"
 #include "tilepick.h"
 #include "tilesdl.h"
+#include "tiles-build-specific.h"
 #include "tilereg-cmd.h"
 #include "windowmanager.h"
 
@@ -34,7 +36,7 @@ namespace
 {
 
 // These values match DcssTouch and the launcher's wheel action list.
-enum touch_zone { PLAYFIELD, PLAYER, QUICK_BAR, KEYS };
+enum touch_zone { PLAYFIELD, PLAYER, QUICK_BAR, TOUCH_KEYS };
 enum touch_phase { START, MOVE, RELEASE, CANCEL };
 const int event_tag = 0x4354;
 const int wheel_slots = 8;
@@ -47,17 +49,32 @@ struct action
     tileidx_t tile;
     spell_type spell;
     ability_type ability;
+    int item_slot;
+    TextureID texture;
+
+    action(string label, command_type command, tileidx_t icon, spell_type sp,
+           ability_type talent, int slot = -1, TextureID sheet = TEX_GUI)
+        : name(std::move(label)), cmd(command), tile(icon), spell(sp),
+          ability(talent), item_slot(slot), texture(sheet)
+    {
+    }
 };
+const int default_bindings[] = { 0, 3, 1, 6, 9, 5, 7, 2 };
+const int bar_controls = 2;
+const int bar_menu = -2;
+const int bar_keyboard = -3;
+const action menu_action = { "Menu", CMD_GAME_MENU, TILEG_CMD_GAME_MENU,
+                             SPELL_NO_SPELL, NUM_ABILITIES };
 
 const action choices[] = {
     { "Spells", CMD_CAST_SPELL, TILEG_CMD_CAST_SPELL, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Abilities", CMD_USE_ABILITY, TILEG_CMD_USE_ABILITY, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Items", CMD_DISPLAY_INVENTORY, TILEG_CMD_DISPLAY_INVENTORY, SPELL_NO_SPELL, NUM_ABILITIES },
-    { "Evoke", CMD_EVOKE, 0, SPELL_NO_SPELL, NUM_ABILITIES },
-    { "Throw", CMD_FIRE_ITEM_NO_QUIVER, 0, SPELL_NO_SPELL, NUM_ABILITIES },
+    { "Evoke", CMD_EVOKE, TILE_WAND_FLAME, SPELL_NO_SPELL, NUM_ABILITIES, -1, TEX_DEFAULT },
+    { "Throw", CMD_FIRE_ITEM_NO_QUIVER, TILEG_CMD_AUTOFIGHT, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Rest", CMD_REST, 0, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Explore", CMD_EXPLORE, 0, SPELL_NO_SPELL, NUM_ABILITIES },
-    { "Pick up", CMD_PICKUP, 0, SPELL_NO_SPELL, NUM_ABILITIES },
+    { "Look", CMD_LOOK_AROUND, TILEG_CMD_LOOKUP_HELP, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Wait", CMD_WAIT, 0, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Map", CMD_DISPLAY_MAP, 0, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Keyboard", CMD_TOGGLE_KEYBOARD, 0, SPELL_NO_SPELL, NUM_ABILITIES },
@@ -69,12 +86,16 @@ const action choices[] = {
 struct hit_regions
 {
     int player_x = -1, player_y = -1, player_half = 0;
-    int width = 0, top = 0, height = 0, key_width = 0;
+    int view_width = 0, view_height = 0;
+    int left = 0, top = 0, right = 0, key_left = 0;
+
+    int x(float relative) const { return relative * view_width; }
+    int y(float relative) const { return relative * view_height; }
 
     touch_zone at(int x, int y) const
     {
-        if (x >= 0 && x < width && y >= top && y < height)
-            return x >= width - key_width ? KEYS : QUICK_BAR;
+        if (x >= left && x < right && y >= top && y < view_height)
+            return QUICK_BAR;
         if (player_half > 0 && abs(x - player_x) <= player_half
             && abs(y - player_y) <= player_half)
         {
@@ -89,18 +110,36 @@ hit_regions published;
 hit_regions regions;
 bool waiting = false;
 bool wheel_enabled = true, bar_enabled = true;
-int bindings[wheel_slots] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-int width = 0, height = 0, cell = 32, bar_width = 0, bar_height = 0;
+int bindings[wheel_slots];
+int width = 0, height = 0, cell = 32, bar_height = 0;
 int origin_x = 0, origin_y = 0, center_x = 0, center_y = 0;
 int radius = 0, slot_size = 0;
 int selected = -1;
 touch_zone gesture = PLAYFIELD;
 vector<action> bar;
+int bar_offset = 0;
+int bar_start_offset = 0;
+int bar_pressed = -1;
+bool bar_drag = false;
+
+int bar_visible()
+{
+    if (!bar_height)
+        return 0;
+    const int capacity = min(8, max(bar_controls + 1,
+                                    (width - bar_height) / bar_height));
+    return min<int>(bar.size(), capacity - bar_controls);
+}
+
+int bar_max_offset()
+{
+    return max(0, (int)bar.size() - bar_visible());
+}
 
 void publish()
 {
     const std::lock_guard<std::mutex> lock(hit_lock);
-    published = waiting ? regions : hit_regions();
+    published = regions;
 }
 
 void rebuild_bar()
@@ -109,43 +148,86 @@ void rebuild_bar()
     if (!bar_height)
         return;
 
-    // Give the fixed commands and keyboard room before adding hot spells
-    // and abilities. Every rendered button fits and can be reached.
-    const int slots = max(4, min(10, bar_width / bar_height));
-    bar.reserve(slots - 1);
-    bar.push_back(choices[6]);
-    bar.push_back(choices[5]);
-    bar.push_back(choices[7]);
-    const int dynamic_slots = slots - 4;
-    int spells = 0;
-    for (int i = 0; i < 52 && spells < min(4, dynamic_slots); ++i)
+    // Match the cast and abilities menus. Consumables follow the same order
+    // and filters as the WebTiles action panel.
+    for (int slot : you.spell_letter_table)
     {
-        const spell_type spell = get_spell_by_letter(index_to_letter(i));
-        if (spell == SPELL_NO_SPELL)
+        if (slot < 0)
             continue;
-        bar.push_back({ spell_title(spell), CMD_CAST_SPELL, tileidx_spell(spell),
-                        spell, NUM_ABILITIES });
-        ++spells;
+        const spell_type spell = you.spells[slot];
+        if (spell != SPELL_NO_SPELL)
+            bar.push_back({ spell_title(spell), CMD_CAST_SPELL, tileidx_spell(spell),
+                            spell, NUM_ABILITIES });
     }
-    if ((int)bar.size() < slots - 1)
+    for (const talent &tal : your_talents())
     {
-        for (const talent &tal : your_talents())
-        {
-            if (tal.which == ABIL_RENOUNCE_RELIGION)
-                continue;
+        if (tal.which != ABIL_RENOUNCE_RELIGION)
             bar.push_back({ ability_name(tal.which), CMD_USE_ABILITY,
                             tileidx_ability(tal.which), SPELL_NO_SPELL, tal.which });
-            if ((int)bar.size() == slots - 1)
-                break;
+    }
+
+    vector<pair<int, int>> items;
+    const object_class_type panel_types[] = {
+        OBJ_WANDS, OBJ_SCROLLS, OBJ_POTIONS, OBJ_MISCELLANY
+    };
+    for (int i = 0; i < ENDOFPACK; ++i)
+    {
+        const item_def &item = you.inv[i];
+        if (!item.defined() || !item.is_identified())
+            continue;
+        const auto type = find(begin(panel_types), end(panel_types), item.base_type);
+        if (type != end(panel_types))
+        {
+            const int order = type - begin(panel_types);
+            items.emplace_back(order * 5 + item_action_panel_priority(item), i);
         }
     }
+    sort(items.begin(), items.end());
+    for (const auto &entry : items)
+    {
+        const int slot = entry.second;
+        const item_def &item = you.inv[slot];
+        bar.push_back({ item.name(DESC_PLAIN), CMD_EVOKE, tileidx_item(item),
+                        SPELL_NO_SPELL, NUM_ABILITIES, slot, TEX_DEFAULT });
+    }
+
+    if (bar.empty())
+    {
+        bar.push_back(choices[6]);
+        bar.push_back(choices[5]);
+    }
+    bar_offset = min(bar_offset, bar_max_offset());
 }
 
 int bar_index(int x, int y)
 {
-    if (regions.at(x, y) != QUICK_BAR || bar.empty())
+    if (regions.at(x, y) != QUICK_BAR)
         return -1;
-    return x * bar.size() / (bar_width - regions.key_width);
+
+    const int slot = (x - regions.left) / bar_height;
+    if (slot < bar_visible())
+        return bar_offset + slot;
+    return slot == bar_visible() ? bar_menu : bar_keyboard;
+}
+
+void update_bar_drag(int x, int y)
+{
+    const int dx = x - origin_x;
+    const int dy = y - origin_y;
+    if (!bar_drag && abs(dx) >= max(1, bar_height / 3) && abs(dx) > abs(dy))
+        bar_drag = true;
+    if (bar_drag)
+    {
+        const int steps = (abs(dx) + bar_height * 2 / 3) / bar_height;
+        const int offset = bar_start_offset + (dx < 0 ? steps : -steps);
+        bar_offset = max(0, min(offset, bar_max_offset()));
+        selected = -1;
+    }
+    else
+    {
+        const int target = bar_index(x, y);
+        selected = target == bar_pressed ? target : -1;
+    }
 }
 
 int wheel_index(int x, int y)
@@ -162,6 +244,12 @@ int wheel_index(int x, int y)
 
 int activate(const action &a)
 {
+    if (a.item_slot >= 0)
+    {
+        if (you.inv[a.item_slot].defined())
+            tile_item_use(a.item_slot);
+        return CK_MOUSE_CMD;
+    }
     if (a.cmd == CMD_CAST_SPELL)
     {
         if (tile_command_not_applicable(CMD_CAST_SPELL, true))
@@ -216,42 +304,42 @@ void draw_text(FontWrapper &font, const string &name, int x, int y, int w, int h
     font.render_string(tx, ty, label);
 }
 
-void draw_slot(FontWrapper &font, const action &a, int x, int y,
-               int w, int h, bool hot)
+void draw_slot(const action &a, int x, int y, int pitch, bool hot)
 {
     if (a.cmd == CMD_NO_CMD)
         return;
-    ShapeBuffer background;
-    background.add(x + 1, y + 1, x + w - 1, y + h - 1,
-                   hot ? VColour(126, 101, 50, 245) : VColour(23, 26, 31, 225));
-    background.draw();
-    tileidx_t tile = a.tile ? a.tile : tileidx_command(a.cmd);
+    const tileidx_t tile = a.tile ? a.tile : tileidx_command(a.cmd);
+    const int size = max(1, pitch * 4 / 5);
+    const int inset = (pitch - size) / 2;
     if (tile && tile != TILEG_TODO)
-    {
-        const int size = min(w, h) * 4 / 5;
-        draw_tile(tile, TEX_GUI, x + (w - size) / 2, y + (h - size) / 2, size);
-    }
-    else
-        draw_text(font, a.name, x, y, w, h);
+        draw_tile(tile, a.texture, x + inset, y + inset, size);
+    if (hot)
+        draw_tile(TILEI_ITEM_SLOT_SELECTED, TEX_ICONS, x, y, pitch);
 }
 
-void draw_bar(FontWrapper &font)
+void draw_bar()
 {
-    if (bar.empty())
-        return;
-    const int usable = bar_width - regions.key_width;
-    const int y = height - bar_height;
-    for (int i = 0, n = bar.size(); i < n; ++i)
+    const int visible = bar_visible();
+    int x = regions.left;
+    const int y = regions.top;
+    for (int i = bar_offset; i < bar_offset + visible; ++i)
     {
-        const int x = (i * usable + n - 1) / n;
-        const int end = ((i + 1) * usable + n - 1) / n;
-        draw_slot(font, bar[i], x, y, end - x, bar_height,
-                  gesture == QUICK_BAR && selected == i);
+        draw_slot(bar[i], x, y, bar_height, gesture == QUICK_BAR && selected == i);
+        x += bar_height;
     }
-    // Keep the keyboard discoverable even when a physical keyboard is absent.
-    action keys = choices[10];
-    keys.name = "Keys";
-    draw_slot(font, keys, usable, y, regions.key_width, bar_height, false);
+    draw_slot(menu_action, x, y, bar_height, gesture == QUICK_BAR && selected == bar_menu);
+    draw_slot(choices[10], x + bar_height, y, bar_height,
+              gesture == QUICK_BAR && selected == bar_keyboard);
+
+    // A short mark on each end shows which direction still has hidden items.
+    ShapeBuffer marks;
+    const int mid = y + bar_height / 2;
+    const VColour colour(180, 170, 142, 220);
+    if (bar_offset)
+        marks.add(regions.left - 3, mid - 5, regions.left - 1, mid + 5, colour);
+    if (bar_offset < bar_max_offset())
+        marks.add(regions.right + 1, mid - 5, regions.right + 3, mid + 5, colour);
+    marks.draw();
 }
 
 void draw_wheel(FontWrapper &font)
@@ -261,8 +349,8 @@ void draw_wheel(FontWrapper &font)
         const double angle = i * 2 * pi / wheel_slots - pi / 2;
         const int x = center_x + lround(cos(angle) * radius);
         const int y = center_y + lround(sin(angle) * radius);
-        draw_slot(font, choices[bindings[i]], x - slot_size / 2, y - slot_size / 2,
-                  slot_size, slot_size, selected == i);
+        draw_slot(choices[bindings[i]], x - slot_size / 2, y - slot_size / 2,
+                  slot_size, selected == i);
     }
     const string label = selected < 0 ? "Slide to choose"
                                      : choices[bindings[selected]].name;
@@ -278,7 +366,7 @@ Java_org_develz_crawl_DcssTouch_configure(JNIEnv *env, jclass, jboolean wheel,
     wheel_enabled = wheel;
     bar_enabled = quick_bar;
     for (int i = 0; i < wheel_slots; ++i)
-        bindings[i] = i;
+        bindings[i] = default_bindings[i];
     if (slots && env->GetStringLength(slots) == wheel_slots)
     {
         const char *data = env->GetStringUTFChars(slots, nullptr);
@@ -299,18 +387,25 @@ extern "C" JNIEXPORT jint JNICALL
 Java_org_develz_crawl_DcssTouch_zoneAt(JNIEnv *, jclass, jfloat x, jfloat y)
 {
     const std::lock_guard<std::mutex> lock(hit_lock);
-    return published.at(x, y);
+    const int px = published.x(x);
+    const touch_zone zone = published.at(px, published.y(y));
+    if (zone == QUICK_BAR && px >= published.key_left)
+        return TOUCH_KEYS;
+    return zone;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_develz_crawl_DcssTouch_postGesture(JNIEnv *, jclass, jint phase,
                                           jint owner, jfloat x, jfloat y)
 {
+    // Android delivers view positions, while Crawl lays out the SDL view
+    // in scaled game pixels. Use the same frame geometry as the hit test.
+    const std::lock_guard<std::mutex> lock(hit_lock);
     SDL_Event event = {};
     event.type = SDL_USEREVENT;
     event.user.code = (event_tag << 8) | (owner << 4) | phase;
-    event.user.data1 = reinterpret_cast<void *>(static_cast<intptr_t>(x));
-    event.user.data2 = reinterpret_cast<void *>(static_cast<intptr_t>(y));
+    event.user.data1 = reinterpret_cast<void *>(static_cast<intptr_t>(published.x(x)));
+    event.user.data2 = reinterpret_cast<void *>(static_cast<intptr_t>(published.y(y)));
     SDL_PushEvent(&event);
 }
 
@@ -318,17 +413,18 @@ int mobile_bar_height(int w, int h, int tile)
 {
     if (!bar_enabled)
         return 0;
-    return max(0, min(min(tile * 3 / 2, h / 8), w / 5));
+    return max(0, min(max(36, tile), min(h / 9, w / 5)));
 }
 
-void mobile_layout(int w, int h, int tile, int quick_width, int quick_height)
+void mobile_layout(int w, int h, int tile, int quick_height)
 {
     width = w;
     height = h;
     cell = tile;
-    bar_width = quick_width;
     bar_height = quick_height;
     regions = hit_regions();
+    regions.view_width = w;
+    regions.view_height = h;
     mobile_cancel_gesture();
     publish();
 }
@@ -338,13 +434,11 @@ mobile_input::mobile_input(bool enabled) : previous(waiting)
     waiting = enabled;
     if (enabled)
         rebuild_bar();
-    publish();
 }
 
 mobile_input::~mobile_input()
 {
     waiting = previous;
-    publish();
 }
 
 bool mobile_cancel_gesture()
@@ -367,6 +461,7 @@ bool mobile_handle_event(const wm_event &ev, int &key, bool &dirty)
     const int y = reinterpret_cast<intptr_t>(ev.custom.data2);
     const touch_zone previous_gesture = gesture;
     const int previous_selection = selected;
+    const int previous_offset = bar_offset;
     if (phase == START)
     {
         dirty = mobile_cancel_gesture();
@@ -375,6 +470,12 @@ bool mobile_handle_event(const wm_event &ev, int &key, bool &dirty)
         gesture = owner;
         origin_x = x;
         origin_y = y;
+        if (owner == QUICK_BAR)
+        {
+            bar_start_offset = bar_offset;
+            bar_drag = false;
+            bar_pressed = bar_index(x, y);
+        }
         if (owner == PLAYER)
         {
             radius = min(cell * 3, min(width, height - bar_height) / 3);
@@ -388,26 +489,35 @@ bool mobile_handle_event(const wm_event &ev, int &key, bool &dirty)
         mobile_cancel_gesture();
     else if (gesture != PLAYFIELD && gesture == owner)
     {
-        selected = owner == PLAYER ? wheel_index(x, y) : bar_index(x, y);
+        if (owner == PLAYER)
+            selected = wheel_index(x, y);
+        else
+            update_bar_drag(x, y);
+
         if (phase == RELEASE)
         {
             const int index = selected;
             mobile_cancel_gesture();
-            if (index >= 0)
+            if (index != -1)
             {
-                const action a = owner == PLAYER ? choices[bindings[index]] : bar[index];
+                const action a = owner == PLAYER ? choices[bindings[index]]
+                    : index == bar_menu ? menu_action
+                    : index == bar_keyboard ? choices[10] : bar[index];
                 const mobile_input menu_input(false);
                 key = activate(a);
             }
         }
     }
-    dirty = dirty || previous_gesture != gesture || previous_selection != selected;
+    dirty = dirty || previous_gesture != gesture || previous_selection != selected
+                  || previous_offset != bar_offset;
     return true;
 }
 
 void mobile_render(bool visible, int player_x, int player_y)
 {
     regions = hit_regions();
+    regions.view_width = width;
+    regions.view_height = height;
     if (visible && wheel_enabled)
     {
         regions.player_x = player_x;
@@ -416,10 +526,11 @@ void mobile_render(bool visible, int player_x, int player_y)
     }
     if (visible && bar_height && !bar.empty())
     {
-        regions.width = bar_width;
+        const int extent = bar_height * (bar_visible() + bar_controls);
+        regions.left = (width - extent) / 2;
+        regions.right = regions.left + extent;
         regions.top = height - bar_height;
-        regions.height = height;
-        regions.key_width = max(bar_height, bar_width / 11);
+        regions.key_left = regions.right - bar_height;
     }
     publish();
     if (!visible)
@@ -434,8 +545,8 @@ void mobile_render(bool visible, int player_x, int player_y)
     glmanager->reset_transform();
     // Prime the Android GLES text pass before drawing the tile overlay.
     font->render_string(-40, -40, formatted_string(" "));
-    if (regions.width)
-        draw_bar(*font);
+    if (regions.right > regions.left)
+        draw_bar();
     if (gesture == PLAYER)
         draw_wheel(*font);
 }

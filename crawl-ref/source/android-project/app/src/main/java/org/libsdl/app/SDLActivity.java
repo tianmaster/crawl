@@ -1487,18 +1487,10 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     @Override
     public boolean onTouch(View v, MotionEvent event) {
         int action = event.getActionMasked();
-        int mouseButton;
-        // !!! FIXME: dump this SDK check after 2.0.4 ships and require API14.
         if (event.isFromSource(InputDevice.SOURCE_MOUSE) && SDLActivity.mSeparateMouseAndTouch) {
-            if (Build.VERSION.SDK_INT < 14) {
-                mouseButton = 1; // all mouse buttons are the left button
-            } else {
-                try {
-                    mouseButton = (Integer) event.getClass().getMethod("getButtonState").invoke(event);
-                } catch(Exception e) {
-                    mouseButton = 1;    // oh well.
-                }
-            }
+            if (touch.handlePrimaryMouse(event, getWidth(), getHeight()))
+                return true;
+            int mouseButton = event.getButtonState();
             // CRAWL HACK: Fix touchpad scrolling
             if (action == MotionEvent.ACTION_MOVE && mouseButton == 0) {
                 int historySize = event.getHistorySize();
@@ -1511,7 +1503,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
             }
             return true;
         }
-        return touch.onTouch(event, getHeight());
+        return touch.onTouch(event, getWidth(), getHeight());
     }
 
     // Sensor events

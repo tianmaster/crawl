@@ -5,12 +5,12 @@
 struct wm_event;
 
 int mobile_bar_height(int width, int height, int cell);
-void mobile_layout(int width, int height, int cell, int bar_width, int bar_height);
+void mobile_layout(int width, int height, int cell, int bar_height);
 void mobile_render(bool visible, int player_x, int player_y);
 bool mobile_handle_event(const wm_event &event, int &key, bool &dirty);
 bool mobile_cancel_gesture();
 
-// Publish hit regions only while the game is waiting for a dungeon command.
+// Route overlay actions only while the game is waiting for a dungeon command.
 class mobile_input
 {
 public:

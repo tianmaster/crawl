@@ -3791,3 +3791,14 @@ string get_corpse_name(const item_def &corpse, monster_flags_t *name_type)
 
     return corpse.props[CORPSE_NAME_KEY].get_string();
 }
+
+int item_action_panel_priority(const item_def &item)
+{
+    if (is_emergency_item(item))
+        return 0;
+    if (is_good_item(item))
+        return 1;
+    if (is_dangerous_item(item))
+        return 3;
+    return is_useless_item(item, true) ? 4 : 2;
+}
