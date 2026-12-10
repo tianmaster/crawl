@@ -2304,9 +2304,9 @@ void TouchSkills::refresh()
     mode_label->set_text(distributed || you.auto_training ? "Auto" : "Manual");
     filter_label->set_text(show_all ? "All" : "Known");
     help_label->set_text(details ? "Back" : "Help");
-    view_label->set_text(view == SKM_VIEW_TARGETS ? "View: Targets"
-                        : view == SKM_VIEW_COST ? "View: Cost" : "View: Training");
-    title->set_text(details ? "Skills: tap for details" : "Skills");
+    view_label->set_text(view == SKM_VIEW_TARGETS ? "Targets"
+                        : view == SKM_VIEW_COST ? "Cost" : "Training");
+    title->set_text(details ? "Details" : "Skills");
 
     for (auto &entry : rows)
     {
@@ -2397,7 +2397,7 @@ void TouchSkills::close()
         details = false;
         view = SKM_VIEW_TRAINING;
         refresh();
-        title->set_text(formatted_string("Enable at least one skill", LIGHTRED));
+        title->set_text(formatted_string("Train a skill", LIGHTRED));
     }
 }
 
@@ -2447,8 +2447,12 @@ void TouchSkills::run()
     auto layout = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
     layout->set_cross_alignment(Widget::STRETCH);
     title->set_wrap_text(true);
-    title->flex_grow = 0;
-    layout->add_child(title);
+    auto top = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
+    top->flex_grow = 0;
+    title->expand_h = true;
+    top->add_child(title);
+    top->add_child(touch_skill_button("Close", [&] { close(); }).button);
+    layout->add_child(top);
     auto header = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
     header->flex_grow = 0;
     const touch_skill_button mode("Auto training", [&] {
@@ -2471,7 +2475,7 @@ void TouchSkills::run()
     header->add_child(filter.button);
     layout->add_child(header);
 
-    const touch_skill_button column("View: Training", [&] {
+    const touch_skill_button column("Training", [&] {
         if (view == SKM_VIEW_TRAINING)
             view = SKM_VIEW_COST;
         else if (view == SKM_VIEW_COST && !you.has_mutation(MUT_DISTRIBUTED_TRAINING))
@@ -2483,8 +2487,18 @@ void TouchSkills::run()
     });
     view_label = column.label;
     column.button->hotkey = '!';
-    column.button->flex_grow = 0;
-    layout->add_child(column.button);
+    auto views = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
+    views->flex_grow = 0;
+    const touch_skill_button help("Help", [&] {
+        details = !details;
+        refresh();
+    });
+    help_label = help.label;
+    help.button->hotkey = '?';
+    column.button->expand_h = true;
+    views->add_child(column.button);
+    views->add_child(help.button);
+    layout->add_child(views);
 
     auto list = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
     list->set_cross_alignment(Widget::STRETCH);
@@ -2500,20 +2514,6 @@ void TouchSkills::run()
     scroller->expand_v = true;
     layout->add_child(scroller);
 
-    auto footer = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
-    footer->flex_grow = 0;
-    const touch_skill_button help("Help", [&] {
-        details = !details;
-        refresh();
-    });
-    help_label = help.label;
-    help.button->hotkey = '?';
-    const touch_skill_button close_button("Close", [&] { close(); });
-    help.button->expand_h = true;
-    close_button.button->expand_h = true;
-    footer->add_child(help.button);
-    footer->add_child(close_button.button);
-    layout->add_child(footer);
     layout->on_keydown_event([&](const KeyEvent &event) {
         return key(event.key()) || scroller->on_event(event);
     });
