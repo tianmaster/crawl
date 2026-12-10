@@ -321,15 +321,16 @@ void draw_slot(const action &a, int x, int y, int pitch, int icon_size, bool hot
     if (a.item_slot >= 0)
     {
         const item_def &item = you.inv[a.item_slot];
-        const int left = x + inset, top = y + inset;
-        const int right = left + size, bottom = top + size;
-        const int edge = max(1, size / 32);
-        const VColour border(160, 160, 160, 255);
+        // Match the GUI command tile's 28-pixel bevel on a 32-pixel canvas.
+        const float unit = size / 32.0f;
+        const float left = x + inset + 2 * unit, top = y + inset + 2 * unit;
+        const float right = left + 28 * unit, bottom = top + 28 * unit;
+        const VColour light(196, 196, 196, 255), dark(48, 48, 48, 255);
         ShapeBuffer frame;
-        frame.add(left, top, right, top + edge, border);
-        frame.add(left, bottom - edge, right, bottom, border);
-        frame.add(left, top + edge, left + edge, bottom - edge, border);
-        frame.add(right - edge, top + edge, right, bottom - edge, border);
+        frame.add(left, top, right, bottom, light);
+        frame.add(left + unit, top + unit, right, bottom, dark);
+        frame.add(left + unit, top + unit, right - unit, bottom - unit,
+                  VColour(0, 0, 0, 255));
         frame.draw();
         const int sprite = max(1, size * 3 / 4);
         const int inner = (pitch - sprite) / 2;

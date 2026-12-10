@@ -4,13 +4,20 @@ import android.content.Context;
 import android.graphics.Color;
 import android.util.AttributeSet;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 
 
+import org.libsdl.app.SDLActivity;
+
 public class DCSSKeyboard extends DCSSKeyboardBase implements View.OnClickListener {
+
+    private boolean swipeToHideEnabled, trackingSwipe, hidingSwipe;
+    private float swipeStartX, swipeStartY;
 
     // Keyboards
     private final View keyboardLower;
@@ -217,9 +224,53 @@ public class DCSSKeyboard extends DCSSKeyboardBase implements View.OnClickListen
     @Override
     public void initKeyboard(int keyboardOption, int size) {
         super.initKeyboard(keyboardOption, size);
-        if (keyboardOption == 2) {
+        swipeToHideEnabled = keyboardOption == 2;
+        if (swipeToHideEnabled) {
             transparentKeyboard();
         }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (!swipeToHideEnabled)
+            return super.dispatchTouchEvent(event);
+
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            trackingSwipe = true;
+            hidingSwipe = false;
+            swipeStartX = event.getX();
+            swipeStartY = event.getY();
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            trackingSwipe = false;
+        } else if (trackingSwipe && (action == MotionEvent.ACTION_MOVE
+                                      || action == MotionEvent.ACTION_UP)) {
+            float dx = Math.abs(event.getX() - swipeStartX);
+            float dy = event.getY() - swipeStartY;
+            float threshold = Math.max(2 * ViewConfiguration.get(getContext()).getScaledTouchSlop(),
+                                       32 * getResources().getDisplayMetrics().density);
+            if (dy >= threshold && dy > dx) {
+                trackingSwipe = false;
+                hidingSwipe = true;
+                // Cancel the button press before consuming the rest of the swipe.
+                MotionEvent cancel = MotionEvent.obtain(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            }
+        }
+
+        if (hidingSwipe) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                hidingSwipe = false;
+                if (action == MotionEvent.ACTION_UP)
+                    SDLActivity.jniKeyboardControl(0);
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+            trackingSwipe = false;
+        return super.dispatchTouchEvent(event);
     }
 
     // Swap keyboards
