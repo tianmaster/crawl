@@ -305,32 +305,39 @@ void SkillMenuEntry::_clear()
         m_name->clear_tile();
 #endif
 }
-COLOURS SkillMenuEntry::get_colour() const
+static COLOURS _skill_level_colour(skill_type skill, bool adjusted, bool help,
+                                   bool mastered)
 {
     // Skills being actively trained may get further distinction.
-    bool use_bright_colour = you.train[m_sk] == TRAINING_ENABLED
-        || you.train[m_sk] == TRAINING_FOCUSED;
+    bool use_bright_colour = you.train[skill] == TRAINING_ENABLED
+        || you.train[skill] == TRAINING_FOCUSED;
 
-    if (is_set(SKMF_HELP))
+    if (help)
         return LIGHTGRAY;
-    else if (skm.get_state(SKM_LEVEL) == SKM_LEVEL_ENHANCED
-             && you.skill(m_sk, 10, true) != you.skill(m_sk, 10, false))
+    else if (adjusted
+             && you.skill(skill, 10, true) != you.skill(skill, 10, false))
     {
-        if (you.skill(m_sk, 10, true) < you.skill(m_sk, 10, false))
+        if (you.skill(skill, 10, true) < you.skill(skill, 10, false))
             return use_bright_colour ? LIGHTGREEN : GREEN;
         else
             return use_bright_colour ? LIGHTMAGENTA : MAGENTA;
     }
-    else if (mastered())
+    else if (mastered)
         return YELLOW;
-    else if (!you.training[m_sk])
+    else if (!you.training[skill])
         return DARKGREY;
-    else if (you.skill_manual_points[m_sk])
+    else if (you.skill_manual_points[skill])
         return LIGHTBLUE;
-    else if (you.train[m_sk] == TRAINING_FOCUSED)
+    else if (you.train[skill] == TRAINING_FOCUSED)
         return WHITE;
     else
         return LIGHTGREY;
+}
+
+COLOURS SkillMenuEntry::get_colour() const
+{
+    return _skill_level_colour(m_sk, skm.get_state(SKM_LEVEL) == SKM_LEVEL_ENHANCED,
+                               is_set(SKMF_HELP), mastered());
 }
 
 string SkillMenuEntry::get_prefix()
@@ -2236,7 +2243,8 @@ void choose_touch_skill_target(skill_type skill, bool use_base)
     auto content = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
     content->set_cross_alignment(Widget::STRETCH);
     content->max_size().width = 625;
-    auto heading = make_shared<Text>(make_stringf("%s target", skill_name(skill)));
+    auto heading = make_shared<Text>(formatted_string(
+        make_stringf("%s target", skill_name(skill)), LIGHTCYAN));
     heading->set_wrap_text(true);
     content->add_child(heading);
 
@@ -2244,7 +2252,8 @@ void choose_touch_skill_target(skill_type skill, bool use_base)
     value->set_wrap_text(true);
     value->set_margin_for_sdl(6, 5);
     const auto update = [&] {
-        value->set_text(formatted_string(input.empty() ? "0-27.0" : input, WHITE));
+        value->set_text(input.empty() ? formatted_string("0-27.0", LIGHTGREY)
+                                      : formatted_string(input, YELLOW));
     };
     const auto type = [&](char ch) {
         if (ch == ',')
@@ -2307,6 +2316,8 @@ void choose_touch_skill_target(skill_type skill, bool use_base)
                 else
                     type(key);
             });
+            number.label->set_text(key == '<' ? formatted_string("Del", LIGHTRED)
+                                              : formatted_string(string(1, key), WHITE));
             number.button->expand_h = true;
             row->add_child(number.button);
         }
@@ -2316,11 +2327,14 @@ void choose_touch_skill_target(skill_type skill, bool use_base)
     auto commands = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
     const touch_skill_button cancel("Cancel", [&] { done = true; });
     const touch_skill_button clear("Clear", [&] { apply(true); });
+    clear.label->set_text(formatted_string("Clear", LIGHTRED));
     cancel.button->expand_h = clear.button->expand_h = true;
     commands->add_child(cancel.button);
     commands->add_child(clear.button);
     content->add_child(commands);
-    content->add_child(touch_skill_button("Set target", [&] { apply(false); }).button);
+    const touch_skill_button confirm("Set target", [&] { apply(false); });
+    confirm.label->set_text(formatted_string("Set target", YELLOW));
+    content->add_child(confirm.button);
     content->on_hotkey_event([&](const KeyEvent &ev) {
         const int key = numpad_to_regular(ev.key(), true);
         if (key == CK_ESCAPE)
@@ -2384,7 +2398,7 @@ private:
     shared_ptr<TouchSkillList> scroller = make_shared<TouchSkillList>();
     shared_ptr<Text> title = make_shared<Text>();
     shared_ptr<Text> mode_label, filter_label, view_label, help_label;
-    shared_ptr<Text> focus_label, level_label, target_label, clear_label;
+    shared_ptr<Text> focus_label, level_label, target_label;
     shared_ptr<MenuButton> clear_button;
 
     void refresh();
@@ -2401,16 +2415,22 @@ private:
 void TouchSkills::refresh()
 {
     const skill_set shown = _shown_skills(show_all ? SKM_SHOW_ALL : SKM_SHOW_DEFAULT);
-    mode_label->set_text(distributed || you.auto_training ? "Auto" : "Manual");
-    filter_label->set_text(show_all ? "All" : "Known");
-    help_label->set_text(details ? "Back" : "Help");
-    view_label->set_text("View: " + string(touch_skill_view_name(view)));
-    focus_label->set_text(you.skill_menu_do == SKM_DO_FOCUS ? "Tap: Focus" : "Tap: Train");
-    level_label->set_text(use_base ? "Base level" : "Adjusted");
-    target_label->set_text(target_mode ? "Cancel target" : "Set target");
-    clear_label->set_text("Clear all");
+    mode_label->set_text(formatted_string(distributed || you.auto_training ? "Auto" : "Manual",
+                                          distributed ? LIGHTGREY : LIGHTCYAN));
+    filter_label->set_text(formatted_string(show_all ? "All" : "Known", LIGHTCYAN));
+    help_label->set_text(formatted_string(details ? "Back" : "Help", LIGHTBLUE));
+    formatted_string view_text("View: ", LIGHTBLUE);
+    view_text.textcolour(LIGHTCYAN);
+    view_text += touch_skill_view_name(view);
+    view_label->set_text(view_text);
+    focus_label->set_text(formatted_string(
+        you.skill_menu_do == SKM_DO_FOCUS ? "Tap: Focus" : "Tap: Train", LIGHTCYAN));
+    level_label->set_text(formatted_string(use_base ? "Base level" : "Adjusted", LIGHTCYAN));
+    target_label->set_text(target_mode ? formatted_string("Cancel target", LIGHTGREY)
+                                      : formatted_string("Set target", YELLOW));
     clear_button->set_visible(!distributed && view == SKM_VIEW_TARGETS && !target_mode);
-    title->set_text(details ? "Details" : target_mode ? "Pick a skill" : "Skills");
+    title->set_text(target_mode ? formatted_string("Pick a skill", YELLOW)
+                               : formatted_string(details ? "Details" : "Skills", WHITE));
 
     for (auto &entry : rows)
     {
@@ -2421,48 +2441,56 @@ void TouchSkills::refresh()
             continue;
 
         const int level = you.skill(skill, 10, use_base);
-        string state;
-        if (you.skills[skill] == MAX_SKILL_LEVEL)
-            state = "Max";
+        const bool mastered = you.skills[skill] == MAX_SKILL_LEVEL;
+        formatted_string text(skill_name(skill),
+                              _skill_level_colour(skill, !use_base, details, mastered));
+        text.cprintf("\n%s  ", _format_skill_target(level).c_str());
+        if (mastered)
+            text += formatted_string("Max", YELLOW);
         else if (distributed)
-            state = "Auto";
+            text += formatted_string("Auto", LIGHTGREY);
         else if (you.train[skill] == TRAINING_FOCUSED)
-            state = "Focus";
+            text += formatted_string("Focus", LIGHTGREEN);
         else if (you.train[skill] == TRAINING_ENABLED)
-            state = "On";
+            text += formatted_string("On", LIGHTGREY);
         else
-            state = "Off";
+            text += formatted_string("Off", DARKGREY);
 
-        string value;
-        if (view == SKM_VIEW_TARGETS)
+        if (view == SKM_VIEW_TARGETS && can_enable_skill(skill))
         {
-            const int target = you.get_training_target(skill,
-                _visible_skill_target_is_base(skill, use_base));
-            value = target ? "Target " + _format_skill_target(target)
-                           : target_mode ? "Set target" : "No target";
-            if (!can_enable_skill(skill))
-                value.clear();
+            const bool base = _visible_skill_target_is_base(skill, use_base);
+            const int target = you.get_training_target(skill, base);
+            if (target)
+            {
+                text += formatted_string("\nTarget ", LIGHTBLUE);
+                text += formatted_string(_format_skill_target(target),
+                                         target_met(skill, base) ? DARKGREY : LIGHTCYAN);
+            }
+            else if (target_mode)
+                text += formatted_string("\nSet target", YELLOW);
+            else
+                text += formatted_string("\nNo target", DARKGREY);
         }
         else if (view == SKM_VIEW_COST)
         {
             const float cost = scaled_skill_cost(skill);
             if (cost > 0 && you.skills[skill] != MAX_SKILL_LEVEL)
-                value = make_stringf("Cost %.*f  Apt %+d", cost < 100 ? 1 : 0,
-                                       cost, species_apt(skill, you.species));
+            {
+                text += formatted_string("\nCost ", LIGHTBLUE);
+                text += formatted_string(make_stringf("%.*f", cost < 100 ? 1 : 0, cost),
+                                         you.skill_manual_points[skill] ? LIGHTRED : CYAN);
+                text += formatted_string("  Apt ", LIGHTBLUE);
+                text += formatted_string(make_stringf("%+d", species_apt(skill, you.species)),
+                                         WHITE);
+            }
         }
         else if (view == SKM_VIEW_PROGRESS)
-            value = make_stringf("%d%%", get_skill_progress(skill, 100));
+            text += formatted_string(make_stringf("\n%d%%", get_skill_progress(skill, 100)), CYAN);
         else if (view == SKM_VIEW_POINTS)
-            value = to_string(you.skill_points[skill]);
-        else
-            value = make_stringf("%u%%", you.training[skill]);
-
-        const auto colour = state == "Focus" ? LIGHTGREEN
-                          : state == "Off" ? LIGHTGREY : WHITE;
-        formatted_string text(skill_name(skill), colour);
-        text.cprintf("\n%s  %s", _format_skill_target(level).c_str(), state.c_str());
-        if (!value.empty())
-            text.cprintf(view == SKM_VIEW_TRAINING ? "  %s" : "\n%s", value.c_str());
+            text += formatted_string("\n" + to_string(you.skill_points[skill]), LIGHTGREY);
+        else if (view == SKM_VIEW_TRAINING)
+            text += formatted_string(make_stringf("  %u%%", you.training[skill]),
+                                     you.training[skill] ? BROWN : DARKGREY);
         entry.control.label->set_text(text);
     }
 }
@@ -2567,10 +2595,15 @@ void TouchSkills::choose_view()
     auto choices = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
     choices->set_cross_alignment(Widget::STRETCH);
     for (const auto choice : views)
-        choices->add_child(touch_skill_button(touch_skill_view_name(choice), [&, choice] {
+    {
+        const touch_skill_button option(touch_skill_view_name(choice), [&, choice] {
             set_view(choice);
             finished = true;
-        }).button);
+        });
+        option.label->set_text(formatted_string(touch_skill_view_name(choice),
+                                                choice == view ? YELLOW : LIGHTCYAN));
+        choices->add_child(option.button);
+    }
     choices->add_child(touch_skill_button("Cancel", [&] { finished = true; }).button);
     choices->on_keydown_event([&](const KeyEvent &event) {
         if (event.key() == CK_ESCAPE)
@@ -2714,7 +2747,7 @@ void TouchSkills::run()
     const touch_skill_button target("Set target", set_target);
     const touch_skill_button clear("Clear all", clear_targets);
     target_label = target.label;
-    clear_label = clear.label;
+    clear.label->set_text(formatted_string("Clear all", LIGHTRED));
     clear_button = clear.button;
     target.button->set_visible(!distributed);
     pair(target.button, clear.button);
