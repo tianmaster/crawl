@@ -26,6 +26,7 @@
 #ifdef __ANDROID__
 #include "outer-menu.h"
 #include "tiles_mobile.h"
+#include "windowmanager.h"
 #endif
 #include "output.h"
 #include "religion.h"
@@ -2175,7 +2176,8 @@ struct touch_skill_button
     shared_ptr<MenuButton> button = make_shared<MenuButton>();
     shared_ptr<Text> label = make_shared<Text>();
 
-    touch_skill_button(const string &text, const function<void()> &activate)
+    touch_skill_button(const string &text, const function<void()> &activate,
+                       function<void()> inspect = {}, function<void()> only = {})
     {
         label->set_text(text);
         label->set_wrap_text(true);
@@ -2183,6 +2185,19 @@ struct touch_skill_button
         button->set_child(label);
         button->on_activate_event([activate](const ActivateEvent&) {
             activate();
+            return true;
+        });
+        // Java sends a touchscreen press only after a tap has completed.
+        // Handle it before SDL can discard the release during a layout change.
+        button->on_mousedown_event([activate, inspect, only](const MouseEvent &event) {
+            if (event.button() == MouseEvent::Button::Right && inspect)
+                inspect();
+            else if (event.button() != MouseEvent::Button::Left)
+                return false;
+            else if (only && (wm->get_mod_state() & TILES_MOD_SHIFT))
+                only();
+            else
+                activate();
             return true;
         });
     }
@@ -2215,58 +2230,134 @@ void choose_touch_skill_target(skill_type skill, bool use_base)
 {
     const bool base = _visible_skill_target_is_base(skill, use_base);
     const int current = you.get_training_target(skill, base);
-    const int level = you.skill(skill, 10, base);
-    int target = current > 0 ? current : min(270, (level / 10 + 1) * 10);
+    string input = current ? make_stringf("%d.%d", current / 10, current % 10) : "";
+    bool replace_input = current > 0;
     bool done = false;
-    bool apply = false;
     auto content = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
+    content->set_cross_alignment(Widget::STRETCH);
+    content->max_size().width = 625;
     auto heading = make_shared<Text>(make_stringf("%s target", skill_name(skill)));
     heading->set_wrap_text(true);
     content->add_child(heading);
 
     auto value = make_shared<Text>();
+    value->set_wrap_text(true);
     value->set_margin_for_sdl(6, 5);
     const auto update = [&] {
-        value->set_text(formatted_string(target ? _format_skill_target(target) : "None", WHITE));
+        value->set_text(formatted_string(input.empty() ? "0-27.0" : input, WHITE));
+    };
+    const auto type = [&](char ch) {
+        if (ch == ',')
+            ch = '.';
+        if (replace_input)
+        {
+            input.clear();
+            replace_input = false;
+        }
+        const auto decimal = input.find('.');
+        if (ch == '.')
+        {
+            if (decimal == string::npos)
+                input += input.empty() ? "0." : ".";
+        }
+        else if (decimal == string::npos)
+        {
+            if (input == "0")
+                input.clear();
+            if (input.size() < 2)
+                input += ch;
+        }
+        else if (decimal + 1 == input.size())
+            input += ch;
+        update();
+    };
+    const auto backspace = [&] {
+        replace_input = false;
+        if (!input.empty())
+            input.pop_back();
+        update();
+    };
+    const auto apply = [&](bool clear) {
+        const auto decimal = input.find('.');
+        const int integer = atoi(input.c_str());
+        const int fraction = decimal != string::npos && decimal + 1 < input.size()
+                             ? input[decimal + 1] - '0' : 0;
+        const int target = clear ? 0 : integer * 10 + fraction;
+        if (target > MAX_SKILL_LEVEL * 10)
+        {
+            value->set_text(formatted_string("Max 27.0", LIGHTRED));
+            return;
+        }
+        you.set_training_target(skill, target, false, base);
+        done = true;
     };
     update();
     content->add_child(value);
-    for (int step : {10, 1})
+
+    const char *keys[] = { "123", "456", "789", ".0<" };
+    for (auto line : keys)
     {
         auto row = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
-        for (int delta : {-step, step})
+        for (const char *ch = line; *ch; ++ch)
         {
-            const string label = (delta > 0 ? "+" : "-")
-                + _format_skill_target(abs(delta));
-            const touch_skill_button step_button(label, [&, delta] {
-                target = max(0, min(270, target + delta));
-                update();
+            const char key = *ch;
+            const touch_skill_button number(key == '<' ? "Del" : string(1, key), [&, key] {
+                if (key == '<')
+                    backspace();
+                else
+                    type(key);
             });
-            step_button.button->expand_h = true;
-            row->add_child(step_button.button);
+            number.button->expand_h = true;
+            row->add_child(number.button);
         }
         content->add_child(row);
     }
+
     auto commands = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
     const touch_skill_button cancel("Cancel", [&] { done = true; });
-    const touch_skill_button clear("Clear", [&] {
-        target = 0;
-        apply = done = true;
-    });
+    const touch_skill_button clear("Clear", [&] { apply(true); });
     cancel.button->expand_h = clear.button->expand_h = true;
     commands->add_child(cancel.button);
     commands->add_child(clear.button);
     content->add_child(commands);
-    content->add_child(touch_skill_button("Set target", [&] { apply = done = true; }).button);
-    content->on_keydown_event([&](const KeyEvent &ev) {
-        if (ev.key() == CK_ESCAPE)
-            return done = true;
-        return false;
+    content->add_child(touch_skill_button("Set target", [&] { apply(false); }).button);
+    content->on_hotkey_event([&](const KeyEvent &ev) {
+        const int key = numpad_to_regular(ev.key(), true);
+        if (key == CK_ESCAPE)
+            done = true;
+        else if (key == CK_ENTER)
+            apply(false);
+        else if (key == '-')
+            apply(true);
+        else if (key == CK_BKSP || key == CK_DELETE)
+            backspace();
+        else if (key == CONTROL('U'))
+        {
+            input.clear();
+            replace_input = false;
+            update();
+        }
+        else if (isadigit(key) || key == '.' || key == ',')
+            type(key);
+        else
+            return false;
+        return true;
     });
 
     ui::run_layout(make_shared<ui::Popup>(content), done);
-    if (apply && !crawl_state.seen_hups)
-        you.set_training_target(skill, target, false, base);
+}
+
+const char *touch_skill_view_name(skill_menu_state view)
+{
+    switch (view)
+    {
+    case SKM_VIEW_TRAINING: return "Training %";
+    case SKM_VIEW_COST: return "Cost";
+    case SKM_VIEW_TARGETS: return "Targets";
+    case SKM_VIEW_PROGRESS: return "Progress";
+    case SKM_VIEW_POINTS: return "Points";
+    default: return "";
+    }
 }
 
 class TouchSkills
@@ -2282,16 +2373,26 @@ private:
     };
 
     bool done = false;
-    bool details = false;
+    bool details = false, target_mode = false;
     bool show_all = Options.default_show_all_skills;
     bool use_base = true;
+    bool levels_differ = false;
+    const bool distributed = you.has_mutation(MUT_DISTRIBUTED_TRAINING);
     skill_menu_state view = SKM_VIEW_TRAINING;
+    vector<skill_menu_state> views;
     vector<row> rows;
     shared_ptr<TouchSkillList> scroller = make_shared<TouchSkillList>();
     shared_ptr<Text> title = make_shared<Text>();
     shared_ptr<Text> mode_label, filter_label, view_label, help_label;
+    shared_ptr<Text> focus_label, level_label, target_label, clear_label;
+    shared_ptr<MenuButton> clear_button;
 
     void refresh();
+    void set_view(skill_menu_state next);
+    void choose_view();
+    void toggle_focus();
+    void help();
+    void inspect(skill_type skill);
     void select(skill_type skill, bool only = false);
     void close();
     bool key(int key);
@@ -2299,14 +2400,17 @@ private:
 
 void TouchSkills::refresh()
 {
-    const bool distributed = you.has_mutation(MUT_DISTRIBUTED_TRAINING);
     const skill_set shown = _shown_skills(show_all ? SKM_SHOW_ALL : SKM_SHOW_DEFAULT);
     mode_label->set_text(distributed || you.auto_training ? "Auto" : "Manual");
     filter_label->set_text(show_all ? "All" : "Known");
     help_label->set_text(details ? "Back" : "Help");
-    view_label->set_text(view == SKM_VIEW_TARGETS ? "Targets"
-                        : view == SKM_VIEW_COST ? "Cost" : "Training");
-    title->set_text(details ? "Details" : "Skills");
+    view_label->set_text("View: " + string(touch_skill_view_name(view)));
+    focus_label->set_text(you.skill_menu_do == SKM_DO_FOCUS ? "Tap: Focus" : "Tap: Train");
+    level_label->set_text(use_base ? "Base level" : "Adjusted");
+    target_label->set_text(target_mode ? "Cancel target" : "Set target");
+    clear_label->set_text("Clear all");
+    clear_button->set_visible(!distributed && view == SKM_VIEW_TARGETS && !target_mode);
+    title->set_text(details ? "Details" : target_mode ? "Pick a skill" : "Skills");
 
     for (auto &entry : rows)
     {
@@ -2335,7 +2439,7 @@ void TouchSkills::refresh()
             const int target = you.get_training_target(skill,
                 _visible_skill_target_is_base(skill, use_base));
             value = target ? "Target " + _format_skill_target(target)
-                           : "Set target";
+                           : target_mode ? "Set target" : "No target";
             if (!can_enable_skill(skill))
                 value.clear();
         }
@@ -2346,6 +2450,10 @@ void TouchSkills::refresh()
                 value = make_stringf("Cost %.*f  Apt %+d", cost < 100 ? 1 : 0,
                                        cost, species_apt(skill, you.species));
         }
+        else if (view == SKM_VIEW_PROGRESS)
+            value = make_stringf("%d%%", get_skill_progress(skill, 100));
+        else if (view == SKM_VIEW_POINTS)
+            value = to_string(you.skill_points[skill]);
         else
             value = make_stringf("%u%%", you.training[skill]);
 
@@ -2359,28 +2467,35 @@ void TouchSkills::refresh()
     }
 }
 
+void TouchSkills::inspect(skill_type skill)
+{
+    scroller->set_touch_scrolling(false);
+    describe_skill(skill);
+    scroller->set_touch_scrolling(true);
+}
+
 void TouchSkills::select(skill_type skill, bool only)
 {
     if (details)
-    {
-        scroller->set_touch_scrolling(false);
-        describe_skill(skill);
-        scroller->set_touch_scrolling(true);
-    }
+        inspect(skill);
     else if (can_enable_skill(skill))
     {
-        if (view == SKM_VIEW_TARGETS)
+        if (target_mode)
         {
             scroller->set_touch_scrolling(false);
             choose_touch_skill_target(skill, use_base);
+            target_mode = false;
             scroller->set_touch_scrolling(true);
         }
         else
         {
             if (only)
                 you.train.init(TRAINING_DISABLED);
-            const int phases = Options.skill_focus == SKM_FOCUS_OFF ? 2 : NUM_TRAINING_STATUSES;
-            set_training_status(skill, static_cast<training_status>((you.train[skill] + 1) % phases));
+            const auto current = you.train[skill];
+            const auto next = you.skill_menu_do == SKM_DO_FOCUS
+                ? static_cast<training_status>((current + 1) % NUM_TRAINING_STATUSES)
+                : current ? TRAINING_DISABLED : TRAINING_ENABLED;
+            set_training_status(skill, next);
             reset_training();
         }
     }
@@ -2394,7 +2509,7 @@ void TouchSkills::close()
     else
     {
         show_all = true;
-        details = false;
+        details = target_mode = false;
         view = SKM_VIEW_TRAINING;
         refresh();
         title->set_text(formatted_string("Train a skill", LIGHTRED));
@@ -2405,100 +2520,204 @@ bool TouchSkills::key(int key)
 {
     if (key == CK_ESCAPE)
     {
-        if (details)
+        if (details || target_mode)
         {
-            details = false;
+            details = target_mode = false;
             refresh();
         }
         else
             close();
         return true;
     }
-    if (key == '_')
+    if (key == '_' && levels_differ)
     {
         use_base = !use_base;
         refresh();
         return true;
     }
     // Keep the usual letter selection for physical keyboards.
-    int letter = 'a';
+    menu_letter2 letter('9');
     for (const auto &entry : rows)
     {
         if (!entry.control.button->is_visible() || (!details && !can_enable_skill(entry.skill)))
             continue;
-        if (key == letter || (key == letter - 'a' + 'A'))
+        ++letter;
+        const int shortcut = letter;
+        if (key == shortcut || (shortcut >= 'a' && shortcut <= 'z'
+                                && key == shortcut - 'a' + 'A'))
         {
-            select(entry.skill, key != letter);
+            select(entry.skill, key != shortcut);
             return true;
         }
-        ++letter;
     }
     return false;
 }
 
+void TouchSkills::set_view(skill_menu_state next)
+{
+    target_mode = false;
+    view = next;
+    you.skill_menu_view = view;
+    refresh();
+}
+
+void TouchSkills::choose_view()
+{
+    bool finished = false;
+    auto choices = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
+    choices->set_cross_alignment(Widget::STRETCH);
+    for (const auto choice : views)
+        choices->add_child(touch_skill_button(touch_skill_view_name(choice), [&, choice] {
+            set_view(choice);
+            finished = true;
+        }).button);
+    choices->add_child(touch_skill_button("Cancel", [&] { finished = true; }).button);
+    choices->on_keydown_event([&](const KeyEvent &event) {
+        if (event.key() == CK_ESCAPE)
+            return finished = true;
+        return false;
+    });
+    scroller->set_touch_scrolling(false);
+    ui::run_layout(make_shared<ui::Popup>(choices), finished);
+    scroller->set_touch_scrolling(true);
+}
+
+void TouchSkills::toggle_focus()
+{
+    if (Options.skill_focus != SKM_FOCUS_TOGGLE || distributed)
+        return;
+    you.skill_menu_do = you.skill_menu_do == SKM_DO_FOCUS ? SKM_DO_PRACTISE : SKM_DO_FOCUS;
+    refresh();
+}
+
+void TouchSkills::help()
+{
+    if (details)
+    {
+        scroller->set_touch_scrolling(false);
+        show_skill_menu_help();
+        scroller->set_touch_scrolling(true);
+        details = false;
+    }
+    else
+    {
+        target_mode = false;
+        details = true;
+    }
+    refresh();
+}
+
 void TouchSkills::run()
 {
-    if (you.skill_menu_view == SKM_VIEW_COST
-        || (you.skill_menu_view == SKM_VIEW_TARGETS && !you.has_mutation(MUT_DISTRIBUTED_TRAINING)))
+    views = {SKM_VIEW_TRAINING, SKM_VIEW_COST};
+    if (!distributed)
+        views.push_back(SKM_VIEW_TARGETS);
+    if (you.wizard)
     {
+        views.push_back(SKM_VIEW_PROGRESS);
+        views.push_back(SKM_VIEW_POINTS);
+    }
+    if (find(views.begin(), views.end(), you.skill_menu_view) != views.end())
         view = you.skill_menu_view;
+    else if (!you.auto_training)
+        view = SKM_VIEW_COST;
+
+    if (Options.skill_focus == SKM_FOCUS_OFF)
+        you.skill_menu_do = SKM_DO_PRACTISE;
+    else if (Options.skill_focus == SKM_FOCUS_ON || you.skill_menu_do == SKM_NONE)
+        you.skill_menu_do = SKM_DO_FOCUS;
+
+    for (skill_type skill = SK_FIRST_SKILL; skill < NUM_SKILLS; ++skill)
+    {
+        if (!is_invalid_skill(skill) && you.skill(skill, 10) != you.skill(skill, 10, true))
+        {
+            levels_differ = true;
+            use_base = false;
+            break;
+        }
     }
 
     auto layout = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
     layout->set_cross_alignment(Widget::STRETCH);
+    const auto pair = [&](shared_ptr<Widget> left, shared_ptr<Widget> right) {
+        auto header = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
+        header->flex_grow = 0;
+        left->expand_h = right->expand_h = true;
+        header->add_child(left);
+        header->add_child(right);
+        layout->add_child(header);
+    };
+
     title->set_wrap_text(true);
-    auto top = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
-    top->flex_grow = 0;
-    title->expand_h = true;
-    top->add_child(title);
-    top->add_child(touch_skill_button("Close", [&] { close(); }).button);
-    layout->add_child(top);
-    auto header = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
-    header->flex_grow = 0;
-    const touch_skill_button mode("Auto training", [&] {
-        if (!you.has_mutation(MUT_DISTRIBUTED_TRAINING))
+    const touch_skill_button close_button("Close", [&] { close(); });
+    pair(title, close_button.button);
+
+    const touch_skill_button mode("Auto", [&] {
+        if (!distributed)
             _toggle_skill_training_mode();
         refresh();
     });
-    const touch_skill_button filter("Known skills", [&] {
+    const touch_skill_button filter("Known", [&] {
         show_all = !show_all;
         scroller->set_scroll(0);
         refresh();
     });
     mode_label = mode.label;
     filter_label = filter.label;
-    mode.button->expand_h = true;
-    filter.button->expand_h = true;
     mode.button->hotkey = '/';
     filter.button->hotkey = '*';
-    header->add_child(mode.button);
-    header->add_child(filter.button);
-    layout->add_child(header);
+    pair(mode.button, filter.button);
 
-    const touch_skill_button column("Training", [&] {
-        if (view == SKM_VIEW_TRAINING)
-            view = SKM_VIEW_COST;
-        else if (view == SKM_VIEW_COST && !you.has_mutation(MUT_DISTRIBUTED_TRAINING))
-            view = SKM_VIEW_TARGETS;
+    const touch_skill_button column("View", [&] { choose_view(); });
+    const touch_skill_button help_button("Help", [&] {
+        if (details)
+        {
+            details = false;
+            refresh();
+        }
         else
-            view = SKM_VIEW_TRAINING;
-        you.skill_menu_view = view;
-        refresh();
+            help();
     });
     view_label = column.label;
-    column.button->hotkey = '!';
-    auto views = make_shared<Box>(Widget::HORZ, Box::EXPAND_H);
-    views->flex_grow = 0;
-    const touch_skill_button help("Help", [&] {
-        details = !details;
-        refresh();
+    help_label = help_button.label;
+    pair(column.button, help_button.button);
+
+    const touch_skill_button focus("Tap: Focus", [&] { toggle_focus(); });
+    focus_label = focus.label;
+    focus.button->set_visible(!distributed && Options.skill_focus == SKM_FOCUS_TOGGLE);
+    const touch_skill_button level("Base level", [&] {
+        if (levels_differ)
+        {
+            use_base = !use_base;
+            refresh();
+        }
     });
-    help_label = help.label;
-    help.button->hotkey = '?';
-    column.button->expand_h = true;
-    views->add_child(column.button);
-    views->add_child(help.button);
-    layout->add_child(views);
+    level_label = level.label;
+    level.button->set_visible(levels_differ);
+    pair(focus.button, level.button);
+
+    const auto set_target = [&] {
+        if (distributed)
+            return;
+        target_mode = !target_mode;
+        details = false;
+        view = SKM_VIEW_TARGETS;
+        refresh();
+    };
+    const auto clear_targets = [&] {
+        if (!distributed && view == SKM_VIEW_TARGETS && !target_mode)
+        {
+            you.clear_all_training_targets();
+            refresh();
+        }
+    };
+    const touch_skill_button target("Set target", set_target);
+    const touch_skill_button clear("Clear all", clear_targets);
+    target_label = target.label;
+    clear_label = clear.label;
+    clear_button = clear.button;
+    target.button->set_visible(!distributed);
+    pair(target.button, clear.button);
 
     auto list = make_shared<Box>(Widget::VERT, Box::EXPAND_H);
     list->set_cross_alignment(Widget::STRETCH);
@@ -2507,18 +2726,42 @@ void TouchSkills::run()
         const skill_type skill = skill_display_order[i];
         if (is_invalid_skill(skill))
             continue;
-        rows.push_back({skill, touch_skill_button("", [this, skill] { select(skill); })});
+        rows.push_back({skill, touch_skill_button("", [this, skill] { select(skill); },
+            [this, skill] { inspect(skill); }, [this, skill] { select(skill, true); })});
         list->add_child(rows.back().control.button);
     }
     scroller->set_child(list);
     scroller->expand_v = true;
     layout->add_child(scroller);
 
+    layout->on_hotkey_event([&](const KeyEvent &event) {
+        switch (event.key())
+        {
+        case '=': set_target(); return true;
+        case '-':
+            if (view != SKM_VIEW_TARGETS || target_mode)
+                return false;
+            clear_targets();
+            return true;
+        case '!':
+        {
+            auto next = find(views.begin(), views.end(), view);
+            set_view(next != views.end() && ++next != views.end() ? *next : views.front());
+            return true;
+        }
+        case '?': help(); return true;
+        case '|': case '\t':
+            if (!distributed)
+                toggle_focus();
+            return !distributed;
+        case CK_ESCAPE: return key(CK_ESCAPE);
+        default: return false;
+        }
+    });
     layout->on_keydown_event([&](const KeyEvent &event) {
         return key(event.key()) || scroller->on_event(event);
     });
     layout->on_mousewheel_event([&](const MouseEvent &event) {
-        // SDL's scroll event can still carry the previous pointer position.
         return scroller->on_event(event);
     });
 
@@ -2545,7 +2788,12 @@ void skill_menu(int flag)
     you.received_noskill_warning = false;
 
 #ifdef __ANDROID__
-    if (!(flag & (SKMF_SPECIAL | SKMF_SIMPLE)))
+    const auto window = tiles.get_window_size();
+    const auto font = tiles.get_crt_font();
+    const bool fits_wide = window.x >= window.y
+        && window.x >= (SK_MAX_COLS + 4) * (int)font->char_width()
+        && window.y >= (SK_ARR_LN + 9) * (int)font->char_height();
+    if (!(flag & (SKMF_SPECIAL | SKMF_SIMPLE)) && !fits_wide)
     {
         TouchSkills().run();
         return;
