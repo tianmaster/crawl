@@ -318,9 +318,8 @@ void draw_slot(const action &a, int x, int y, int pitch, int icon_size, bool hot
     const tileidx_t tile = a.tile ? a.tile : tileidx_command(a.cmd);
     const int size = max(1, min(pitch, icon_size));
     const int inset = (pitch - size) / 2;
-    if (a.item_slot >= 0)
+    if (a.texture == TEX_DEFAULT)
     {
-        const item_def &item = you.inv[a.item_slot];
         // Match the GUI command tile's 28-pixel bevel on a 32-pixel canvas.
         const float unit = size / 32.0f;
         const float left = x + inset + 2 * unit, top = y + inset + 2 * unit;
@@ -332,6 +331,10 @@ void draw_slot(const action &a, int x, int y, int pitch, int icon_size, bool hot
         frame.add(left + unit, top + unit, right - unit, bottom - unit,
                   VColour(0, 0, 0, 255));
         frame.draw();
+    }
+    if (a.item_slot >= 0)
+    {
+        const item_def &item = you.inv[a.item_slot];
         const int sprite = max(1, size * 3 / 4);
         const int inner = (pitch - sprite) / 2;
         if (item.base_type == OBJ_POTIONS)
@@ -346,7 +349,12 @@ void draw_slot(const action &a, int x, int y, int pitch, int icon_size, bool hot
             draw_tile(tile, TEX_DEFAULT, x + inner, y + inner, sprite);
     }
     else if (tile && (a.texture != TEX_GUI || tile != TILEG_TODO))
-        draw_tile(tile, a.texture, x + inset, y + inset, size);
+    {
+        // Main-atlas sprites need the same padding as quick bar items.
+        const int sprite = a.texture == TEX_DEFAULT ? max(1, size * 3 / 4) : size;
+        const int inner = (pitch - sprite) / 2;
+        draw_tile(tile, a.texture, x + inner, y + inner, sprite);
+    }
     if (hot)
         draw_tile(TILEI_ITEM_SLOT_SELECTED, TEX_ICONS, x, y, pitch);
 }
