@@ -63,6 +63,8 @@
 
     <string name="touch_wheel">Player action wheel</string>
     <string name="touch_wheel_slots">Edit wheel shortcuts</string>
+    <string name="touch_wheel_cancel">Cancel</string>
+    <string name="touch_wheel_save">Save</string>
     <string name="touch_wheel_reset">Reset slots</string>
     <string name="touch_wheel_size">Wheel icon size</string>
     <string name="touch_bar_size">Quick bar icon size</string>
@@ -78,5 +80,6 @@
         <item>Cast spell</item><item>Abilities</item><item>Items</item><item>Evoke</item>
         <item>Throw</item><item>Rest</item><item>Explore</item><item>Look</item>
         <item>Wait</item><item>Map</item><item>Keyboard</item><item>Empty</item>
+        <item>Quaff</item><item>Read</item>
     </string-array>
 </resources>

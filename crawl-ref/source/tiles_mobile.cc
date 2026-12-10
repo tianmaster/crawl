@@ -79,6 +79,10 @@ const action choices[] = {
     { "Map", CMD_DISPLAY_MAP, 0, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Keyboard", CMD_TOGGLE_KEYBOARD, 0, SPELL_NO_SPELL, NUM_ABILITIES },
     { "Empty", CMD_NO_CMD, 0, SPELL_NO_SPELL, NUM_ABILITIES },
+    { "Quaff", CMD_QUAFF, TILE_POTION_OFFSET_1, SPELL_NO_SPELL,
+      NUM_ABILITIES, -1, TEX_DEFAULT },
+    { "Read", CMD_READ, TILE_SCROLL, SPELL_NO_SPELL,
+      NUM_ABILITIES, -1, TEX_DEFAULT },
 };
 
 // Layout and gesture state belong to the SDL thread. Only the published
@@ -314,7 +318,33 @@ void draw_slot(const action &a, int x, int y, int pitch, int icon_size, bool hot
     const tileidx_t tile = a.tile ? a.tile : tileidx_command(a.cmd);
     const int size = max(1, min(pitch, icon_size));
     const int inset = (pitch - size) / 2;
-    if (tile && tile != TILEG_TODO)
+    if (a.item_slot >= 0)
+    {
+        const item_def &item = you.inv[a.item_slot];
+        const int left = x + inset, top = y + inset;
+        const int right = left + size, bottom = top + size;
+        const int edge = max(1, size / 32);
+        const VColour border(160, 160, 160, 255);
+        ShapeBuffer frame;
+        frame.add(left, top, right, top + edge, border);
+        frame.add(left, bottom - edge, right, bottom, border);
+        frame.add(left, top + edge, left + edge, bottom - edge, border);
+        frame.add(right - edge, top + edge, right, bottom - edge, border);
+        frame.draw();
+        const int sprite = max(1, size * 3 / 4);
+        const int inner = (pitch - sprite) / 2;
+        if (item.base_type == OBJ_POTIONS)
+        {
+            const tileidx_t bottle = TILE_POTION_OFFSET + item.subtype_rnd % NDSC_POT_PRI;
+            draw_tile(bottle, TEX_DEFAULT, x + inner, y + inner, sprite);
+            const int badge = max(1, sprite / 2);
+            draw_tile(tile, TEX_DEFAULT, x + inner + sprite - badge,
+                      y + inner + sprite - badge, badge);
+        }
+        else
+            draw_tile(tile, TEX_DEFAULT, x + inner, y + inner, sprite);
+    }
+    else if (tile && (a.texture != TEX_GUI || tile != TILEG_TODO))
         draw_tile(tile, a.texture, x + inset, y + inset, size);
     if (hot)
         draw_tile(TILEI_ITEM_SLOT_SELECTED, TEX_ICONS, x, y, pitch);

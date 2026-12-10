@@ -4,11 +4,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.CompoundButton;
@@ -295,7 +299,7 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
     private String wheelSlots() {
         String slots = preferences.getString(DcssTouch.SLOTS, DcssTouch.DEFAULT_SLOTS);
         // Migrate the original preset. Other saved directions retain their slot IDs.
-        return slots.matches("[0-9AB]{8}") && !slots.equals("01234567")
+        return slots.matches("[0-9A-D]{8}") && !slots.equals("01234567")
             ? slots : DcssTouch.DEFAULT_SLOTS;
     }
 
@@ -306,16 +310,39 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         int padding = Math.round(20 * density);
-        rows.setPadding(padding, 0, padding, 0);
+        int gap = Math.round(8 * density);
+        rows.setPadding(padding, gap, padding, gap);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(rows);
 
-        ArrayAdapter<CharSequence> actions = ArrayAdapter.createFromResource(
-            this, R.array.wheel_actions, android.R.layout.simple_spinner_item);
+        ArrayAdapter<CharSequence> actions = new ArrayAdapter<CharSequence>(
+            this, android.R.layout.simple_spinner_item,
+            getResources().getTextArray(R.array.wheel_actions)) {
+            @Override
+            public View getView(int position, View recycled, ViewGroup parent) {
+                TextView option = (TextView) super.getView(position, recycled, parent);
+                option.setTextSize(16);
+                option.setTextColor(Color.WHITE);
+                option.setTypeface(Typeface.DEFAULT);
+                return option;
+            }
+
+            @Override
+            public View getDropDownView(int position, View recycled, ViewGroup parent) {
+                TextView option = (TextView) super.getDropDownView(position, recycled, parent);
+                option.setTextSize(16);
+                option.setTypeface(Typeface.DEFAULT);
+                return option;
+            }
+        };
         actions.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         for (int i = 0; i < directions.length; ++i) {
             TextView label = new TextView(this);
             label.setText(directions[i]);
+            label.setTextSize(14);
+            label.setTextColor(0xffb9ded6);
+            label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            label.setPadding(0, gap, 0, gap / 2);
             rows.addView(label);
             Spinner field = new Spinner(this);
             field.setId(View.generateViewId());
@@ -323,23 +350,43 @@ public class DCSSLauncher extends AppCompatActivity implements AdapterView.OnIte
             field.setContentDescription(directions[i]);
             field.setAdapter(actions);
             field.setSelection(Character.digit(slots.charAt(i), 16));
-            rows.addView(field);
+            LinearLayout box = new LinearLayout(this);
+            GradientDrawable outline = new GradientDrawable();
+            outline.setColor(0xff252a2a);
+            outline.setCornerRadius(gap);
+            outline.setStroke(Math.max(1, Math.round(density)), 0xff727e7a);
+            box.setBackground(outline);
+            box.setPadding(gap, 0, gap, 0);
+            field.setMinimumHeight(Math.round(48 * density));
+            box.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            rows.addView(box);
             fields[i] = field;
         }
 
+        TextView title = new TextView(this);
+        title.setText(R.string.touch_wheel_slots);
+        title.setTextSize(22);
+        title.setTextColor(Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setPadding(padding, padding, padding, gap);
         AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle(R.string.touch_wheel_slots)
+            .setCustomTitle(title)
             .setView(scroll)
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(R.string.touch_wheel_cancel, null)
             .setNeutralButton(R.string.touch_wheel_reset, null)
-            .setPositiveButton(android.R.string.ok, (d, which) -> {
+            .setPositiveButton(R.string.touch_wheel_save, (d, which) -> {
                 StringBuilder value = new StringBuilder(fields.length);
                 for (Spinner field : fields)
-                    value.append("0123456789AB".charAt(field.getSelectedItemPosition()));
+                    value.append(Character.toUpperCase(Character.forDigit(
+                        field.getSelectedItemPosition(), 16)));
                 preferences.edit().putString(DcssTouch.SLOTS, value.toString()).apply();
             })
             .create();
         dialog.show();
+        for (int button : new int[] { AlertDialog.BUTTON_NEUTRAL,
+                                       AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE })
+            dialog.getButton(button).setTextSize(14);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             for (int i = 0; i < fields.length; ++i)
                 fields[i].setSelection(Character.digit(DcssTouch.DEFAULT_SLOTS.charAt(i), 16));
